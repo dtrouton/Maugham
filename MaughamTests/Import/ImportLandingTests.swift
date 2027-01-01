@@ -237,6 +237,24 @@ final class ImportLandingTests: XCTestCase {
         }
     }
 
+    /// Another window can have the new project as soon as its session is open,
+    /// which is before its first piece lands: the piece is held by then, and
+    /// given back once it has landed. Disable experiment: take the hold in
+    /// `openFirstPiece` only and the first is false.
+    func test_aNewProjectsFirstPieceIsHeldBeforeAnybodyCanOpenIt() async throws {
+        var plan = try plan([("One.txt", "One."), ("Two.txt", "Two.")])
+        plan.setName("Book")
+        let place = folder.appendingPathComponent("Book")
+        var held: [String: Bool] = [:]
+        let report = await land(plan) { step in
+            guard let title = step.title, let session = self.sessions.session(for: place),
+                  let path = TreeWalk.leaves(in: session.projectStore.manifest.structure).first?.path else { return }
+            held[title] = session.documentStore.isWithdrawn(path: path)
+        }
+        XCTAssertNotNil(report.newProject)
+        XCTAssertEqual(held, ["One": true, "Two": false])
+    }
+
     func test_aFailedPieceSendsTheWholeNewProjectToTheTrash() async throws {
         for failing in [0, 1] {
             var plan = try plan([("One.txt", "One."), ("Two.txt", "Two."), ("Three.txt", "Three.")])

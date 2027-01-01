@@ -981,13 +981,18 @@ final class InboxStore {
         appliedManifestIDs.contains(id) && !entries.contains { $0.id == id }
     }
 
-    /// `k` for a child titled `Page k`.
+    /// `k` for a child titled `Page k`, a number some set's page could have:
+    /// the writer can type any other.
     private static func pageNumber(_ child: ResearchItem) -> Int? {
-        child.title.hasPrefix("Page ") ? Int(child.title.dropFirst(5)) : nil
+        guard child.title.hasPrefix("Page "), let number = Int(child.title.dropFirst(5)),
+              (1...100_000).contains(number) else { return nil }
+        return number
     }
 
     /// **The pages a group already holds**, by index, known by their bytes: a
     /// page's place moves when another of its set leaves the inbox (#176 S2).
+    /// So each is looked for at its own place or earlier, by no more than `gone`
+    /// and never past the page before it.
     /// Nil when the group is not an earlier attempt at THIS set (one of the
     /// same photographs the writer made, or filed before): a child that is not
     /// a photograph titled `Page k`, no page of this set at all, or more
@@ -996,17 +1001,23 @@ final class InboxStore {
     private static func pagesHeld(
         by children: [ResearchItem], of pages: [URL], gone: Int, projectStore: ProjectStore
     ) -> Set<Int>? {
-        var held: Set<Int> = []
-        var others = 0
+        var filed: [(number: Int, url: URL)] = []
         for child in children {
             guard child.type == .asset, let path = child.path, let number = pageNumber(child),
                   let url = try? projectStore.resolvedProjectPath(path) else { return nil }
+            filed.append((number, url))
+        }
+        var held: Set<Int> = []
+        var others = 0, next = 0
+        for (number, url) in filed.sorted(by: { $0.number < $1.number }) {
             // Its own place first: the usual answer, and two alike stay apart.
-            let places = [number - 1].filter(pages.indices.contains) + pages.indices
-            if let index = places.first(where: { place in
-                !held.contains(place) && FileManager.default.contentsEqual(atPath: url.path, andPath: pages[place].path)
+            let earliest = max(next, number - 1 - gone)
+            let places = (earliest..<max(earliest, min(number, pages.count))).reversed()
+            if let index = places.first(where: {
+                FileManager.default.contentsEqual(atPath: url.path, andPath: pages[$0].path)
             }) {
                 held.insert(index)
+                next = index + 1
             } else {
                 others += 1
             }

@@ -1050,17 +1050,20 @@ final class ScribeOrchestratorTests: XCTestCase {
     /// **The title is asked after the landing's last wait** — where the note
     /// stands, where this page makes it, and on the second time round: the
     /// title moves while the note settles, while the new note is made, and
-    /// under a save that is turned back because the file changed. It is moved
+    /// under a save that is turned back because the file changed; and while the
+    /// save itself waits, the file as it was (the door asks again before it
+    /// writes). It is moved
     /// in the manifest alone, as a rename stands between the manifest and the
     /// note. Disable experiments: take `present` before the settle (or before
-    /// `addResearchTextNote`, or before the loop) and that arm lands `Page 2`.
+    /// `addResearchTextNote`, or before the loop), or drop the save's `onlyWhile`,
+    /// and that arm lands `Page 2`.
     func test_aRenameWhileTheLandingWaitsIsSeen() async throws {
-        enum Arm: CaseIterable { case settling, newNote, secondTime }
+        enum Arm: CaseIterable { case settling, newNote, secondTime, underTheSave, underTheFirstSave }
         for arm in Arm.allCases {
             runners = []
             held = Held()
             let book = try await openBook(pageCount: 2)
-            let index = arm == .newNote ? 0 : 1
+            let index = arm == .newNote || arm == .underTheFirstSave ? 0 : 1
             var moved = false
             @MainActor func rename() {
                 moved = true
@@ -1079,6 +1082,11 @@ final class ScribeOrchestratorTests: XCTestCase {
                     let other = try await book.store.addResearchTextNote(parentId: nil, title: "Elsewhere")
                     book.ds.scheduleNoteSave(itemId: other.id, text: "Typed elsewhere.")
                     door.willReadForTesting = { if $0 == other.id, !moved { rename() } }
+                case .underTheSave, .underTheFirstSave:
+                    door.willReadForTesting = { itemId in
+                        let note = ScribeIngest.transcriptionNote(in: book.notebook.id, store: book.store)
+                        if itemId == note?.id, !moved { rename() }
+                    }
                 case .secondTime:
                     door.willReadForTesting = { itemId in
                         guard !moved, let path = TreeWalk.find(id: itemId, in: book.store.manifest.research)?.path
@@ -1333,5 +1341,143 @@ final class ScribeOrchestratorTests: XCTestCase {
         XCTAssertEqual(try titles(book), ["Page 1"])
         XCTAssertEqual(record(book).page(book.pages[1].id).state, .unread)
         XCTAssertFalse(runners.contains { $0.names(book.pages[2].id) })
+    }
+
+    /// **It starts, or the page goes, while the page's save waits**: the door
+    /// asks again just before it writes, so nothing lands, and a note made for
+    /// it goes too. Disable experiment: drop the save's `onlyWhile` and the
+    /// page lands.
+    func test_aReadThroughOrADeletionUnderTheSaveLandsNothing() async throws {
+        for (index, deleted) in [(0, false), (1, false), (0, true), (1, true)] {
+            runners = []
+            held = Held()
+            let book = try await openBook(pageCount: 2)
+            let piece = try await book.store.addLoosePiece(title: "Quay", format: .markdown)
+            try await book.store.linkResearch(researchId: book.notebook.id, toDocumentId: piece.id)
+            defer {
+                book.store.readThroughPieceIds = { [] }
+                book.ds.researchNoteDoor.willReadForTesting = nil
+            }
+            var changed = false
+
+            let outcome = try await transcribe(book, whilePageIsRead: index) {
+                book.ds.researchNoteDoor.willReadForTesting = { itemId in
+                    let note = ScribeIngest.transcriptionNote(in: book.notebook.id, store: book.store)
+                    guard itemId == note?.id, !changed else { return }
+                    changed = true
+                    if deleted {
+                        book.store.mutateResearchItem(id: book.notebook.id) { group in
+                            group.children?.removeAll { $0.id == book.pages[index].id }
+                        }
+                    } else {
+                        book.store.readThroughPieceIds = { [piece.id] }
+                    }
+                }
+            }
+
+            XCTAssertTrue(changed, "premise")
+            let arm = "page \(index + 1), \(deleted ? "deleted" : "read-through")"
+            if deleted {
+                guard case .ended(.finished) = outcome else { return XCTFail("\(arm): \(outcome)") }
+                XCTAssertEqual(try titles(book), ["Page \(2 - index)"], arm)
+            } else {
+                guard case .ended(.failed(_, .refused(let said))) = outcome else { return XCTFail("\(arm): \(outcome)") }
+                XCTAssertTrue(said.contains("is in read-through"), said)
+                XCTAssertEqual(try noteBody(book) == nil, index == 0, "\(arm): an empty note is not left")
+                XCTAssertEqual(try titles(book), index == 0 ? [] : ["Page 1"], arm)
+            }
+            XCTAssertEqual(record(book).page(book.pages[index].id).state, .unread, arm)
+        }
+    }
+
+    /// **The new note is the writer's as soon as it is listed**: what they
+    /// type in it while Scribe still waits stays, and the page lands beneath.
+    /// Disable experiment: save the first page without an expectation and
+    /// their words are replaced.
+    func test_theWritersFirstWordsInTheNewNoteAreKept() async throws {
+        for pageGoes in [false, true] {
+            runners = []
+            held = Held()
+            let book = try await openBook(pageCount: 2)
+            defer { book.ds.researchNoteDoor.willReadForTesting = nil }
+            var typed = false
+
+            let outcome = try await transcribe(book, whilePageIsRead: 0) {
+                let other = try await book.store.addResearchTextNote(parentId: nil, title: "Elsewhere")
+                book.ds.scheduleNoteSave(itemId: other.id, text: "Typed elsewhere.")
+                book.ds.researchNoteDoor.willReadForTesting = { itemId in
+                    guard itemId == other.id, !typed,
+                          let note = ScribeIngest.transcriptionNote(in: book.notebook.id, store: book.store) else { return }
+                    typed = true
+                    book.ds.scheduleNoteSave(itemId: note.id, text: "Mine first.")
+                    if pageGoes {
+                        book.store.mutateResearchItem(id: book.notebook.id) { group in
+                            group.children?.removeAll { $0.id == book.pages[0].id }
+                        }
+                    }
+                }
+            }
+
+            guard case .ended(.finished(let summary)) = outcome else { return XCTFail("\(outcome)") }
+            XCTAssertTrue(typed, "premise")
+            XCTAssertEqual(summary.readCount, pageGoes ? 1 : 2)
+            let body = try XCTUnwrap(try noteBody(book))
+            XCTAssertTrue(body.hasPrefix("Mine first."), body)
+            XCTAssertEqual(try titles(book), pageGoes ? ["Page 2"] : ["Page 1", "Page 2"])
+            let notes = TreeWalk.find(id: book.notebook.id, in: book.store.manifest.research)?.children?.filter { $0.kind == .document }
+            XCTAssertEqual(notes?.map(\.title), ["Transcription"], "and there is one note")
+        }
+    }
+
+    /// **The page goes while its note is made, and the empty note cannot be
+    /// taken back whole**: the writer is told where it is. Disable experiment:
+    /// drop `takeBack`'s notice and nothing is said.
+    func test_aNewNoteThatCannotBeTakenBackIsTold() async throws {
+        let book = try await openBook(pageCount: 2)
+        var said: [String] = []
+        let token = NotificationCenter.default.addObserver( // adr-0021-ok: a test observing the production post, not a production subscription
+            forName: .maughamDocumentNotice, object: nil, queue: nil
+        ) { note in
+            if let m = note.userInfo?[MaughamEvent.noticeMessageKey] as? String { said.append(m) }
+        }
+        defer {
+            NotificationCenter.default.removeObserver(token)
+            ProjectStore.beforeTakingBackTheNoteForTesting = nil
+            book.ds.researchNoteDoor.willReadForTesting = nil
+        }
+
+        _ = try await transcribe(book, whilePageIsRead: 0) {
+            let other = try await book.store.addResearchTextNote(parentId: nil, title: "Elsewhere")
+            book.ds.scheduleNoteSave(itemId: other.id, text: "Typed elsewhere.")
+            book.ds.researchNoteDoor.willReadForTesting = { itemId in
+                guard itemId == other.id,
+                      let path = ScribeIngest.transcriptionNote(in: book.notebook.id, store: book.store)?.path else { return }
+                book.store.mutateResearchItem(id: book.notebook.id) { group in
+                    group.children?.removeAll { $0.id == book.pages[0].id }
+                }
+                ProjectStore.beforeTakingBackTheNoteForTesting = {
+                    ProjectStore.beforeTakingBackTheNoteForTesting = nil
+                    try? Data("From another Mac.".utf8).write(to: book.url.appendingPathComponent(path))
+                }
+            }
+        }
+
+        XCTAssertEqual(said, ["The page is no longer in the notebook; the note \u{201C}Transcription\u{201D} was moved to the Trash because its file changed outside Maugham."])
+    }
+
+    /// **A page may be called what the note is called**: the note keeps its
+    /// title beside it, so Scribe finds it again. Disable experiment: let the
+    /// note step past its siblings' titles and every page makes a note more.
+    func test_aPageCalledTranscriptionLeavesTheNoteItsTitle() async throws {
+        let book = try await openBook(pageCount: 2)
+        try await book.store.updateResearchItem(id: book.pages[0].id, title: "Transcription")
+
+        _ = await book.scribe.transcribe(notebookId: book.notebook.id)
+
+        XCTAssertEqual(try titles(book), ["Transcription", "Page 2"])
+        let notes = TreeWalk.find(id: book.notebook.id, in: book.store.manifest.research)?.children?.filter { $0.kind == .document }
+        XCTAssertEqual(notes?.map(\.title), ["Transcription"])
+        let again = await book.scribe.transcribe(notebookId: book.notebook.id)
+        XCTAssertEqual(again, .refused(.nothingToRead))
     }
 }

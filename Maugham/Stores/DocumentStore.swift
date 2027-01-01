@@ -2225,8 +2225,9 @@ public final class DocumentStore {
 
     /// A landing writes at the path it was given, so nobody but `landing`
     /// moves or trashes a new piece, or a folder it is in, until it has
-    /// landed. Asked by the three movers before anything closes.
-    private func refuseWhileLanding(_ paths: [String], landing: UUID? = nil) throws {
+    /// landed. Asked by the three movers, and by a promotion, which stages the
+    /// piece's file itself, before anything closes.
+    func refuseWhileLanding(_ paths: [String], landing: UUID? = nil) throws {
         for (held, hold) in withdrawn where hold.why == .landing && hold.token != landing {
             guard paths.contains(where: { held == $0 || held.hasPrefix($0 + "/") }) else { continue }
             if let refusal = refusalWhileHeld(path: held, title: nil, landing: landing) { throw refusal }

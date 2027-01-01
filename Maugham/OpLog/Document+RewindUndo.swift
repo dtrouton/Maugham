@@ -48,40 +48,19 @@ extension Document {
         // landing during ITS await merely re-runs the derive inside
         // restoreToOp as before.
         try await flushBurstNow()
-        // — capture BEFORE the restore, AFTER the flush (#174 R6) —
-        // The flush waits for a merge in flight at the press; taken before it,
-        // the tip predated that merge's lines, and the ⌘Z restored a prefix
-        // without them: another device's words off the page for every device.
-        // From here to the restore's derive nothing suspends: past its merge
-        // wait the flush path never yields the main actor (its appends and
-        // seal do not: `OpLogAppendNeverSuspendsTests`), so no merge and no
-        // keystroke can begin before `restoreToOp`'s own flush, which then
-        // finds no merge to wait for and nothing to write (review M3). That
-        // holds on both arms below; were a suspension added to that path,
-        // the no-op arm's restore could wait on a merge after this capture.
-        // The pre-restore tip: undoing the rewind restores forward to here.
-        let preTip = currentFoldBasis
-        // Pre-restore paragraphs: tells the undo whether the original restore
-        // changed text at all, so it can demand a real compensating restore op
-        // when one is expected (and tolerate a nil one when it isn't — the
-        // marker-only task-window rewind).
-        let preParagraphs = paragraphs
-        // The original userResponse per accepted suggestion, keyed by its
-        // creation-op id — so the undo's status-only re-accept preserves the
-        // writer's recorded reply across ⌘Z.
-        var acceptResponses: [String: String?] = [:]
-        for op in _opLogMirror where op.kind == .claudeAccept {
-            if let src = op.provenance?.sourceAnnotationId {
-                acceptResponses[src] = op.provenance?.userResponse
-            }
-        }
+        // — capture BEFORE the restore, AFTER the last wait for a merge —
+        // `restoreToOp` flushes again, and a merge that outlasted the wait
+        // above can land in that one: taken here only, the ⌘Z restored a
+        // prefix without the other device's words, off the page for every
+        // device (#174 R6, #177). So it is taken in `afterTheLastWait`, in
+        // the turn that derives the restore.
+        var before = pageBeforeARestore()
         var precomputedResult: RewindRestoreResult?
         if restoreWouldBeGenuineNoOp(targetOpId: targetOpId) {
-            let r = try await restoreToOp(opId: targetOpId)
+            let r = try await restoreToOp(opId: targetOpId, afterTheLastWait: { before = self.pageBeforeARestore() })
             if r.restoreOp == nil { return r }
-            // The prediction and the restore disagreed (branch review: a
-            // keystroke landing inside the await would do it; today none can,
-            // as above, so this is defence). Register the undo below WITHOUT
+            // The prediction and the restore disagreed: a merge, or a
+            // keystroke, landed inside the await. Register the undo below WITHOUT
             // the stack clear — clearing now could eat such a keystroke;
             // stale native actions above the registration are the lesser
             // harm than an unregistered restore.
@@ -103,7 +82,7 @@ extension Document {
         if let precomputedResult {
             result = precomputedResult
         } else {
-            result = try await restoreToOp(opId: targetOpId)
+            result = try await restoreToOp(opId: targetOpId, afterTheLastWait: { before = self.pageBeforeARestore() })
         }
         // Nothing was appended (genuine no-op) — no state changed, so there is
         // nothing to reverse; skip the registration entirely. Note this is
@@ -111,10 +90,10 @@ extension Document {
         // returns a non-nil marker restoreOp, and its undo has real work (it
         // reverses the task window below). `preTip` nil only on an empty log
         // (never here).
-        guard result.restoreOp != nil, let preTip else { return result }
+        guard result.restoreOp != nil, let preTip = before.tip else { return result }
         registerRestoreUndo(
-            result: result, preTip: preTip, preParagraphs: preParagraphs,
-            acceptResponses: acceptResponses, undoManager: undoManager,
+            result: result, preTip: preTip, preParagraphs: before.paragraphs,
+            acceptResponses: before.acceptResponses, undoManager: undoManager,
             actionName: "Restore from History",
             redo: { doc, undoManager in
                 // Re-arm through the forward path, forwarding the LIVE manager
@@ -160,14 +139,7 @@ extension Document {
         try requireWritable("revertToCheckpointUndoable")
         try requireRestorePermitted()
         try await flushBurstNow()
-        let preTip = currentFoldBasis
-        let preParagraphs = paragraphs
-        var acceptResponses: [String: String?] = [:]
-        for op in _opLogMirror where op.kind == .claudeAccept {
-            if let src = op.provenance?.sourceAnnotationId {
-                acceptResponses[src] = op.provenance?.userResponse
-            }
-        }
+        var before = pageBeforeARestore()
         let now = Deriver.deriveWithSequenceFallback(ops: _opLogMirror)
         let then = Deriver.deriveWithSequenceFallback(ops: _opLogMirror.filter { $0.opId <= pointer })
         if Self.refusesAsEmpty(act: .checkpointRevert(checkpointId), current: now, target: then) {
@@ -180,11 +152,13 @@ extension Document {
         }
         // The editor's flag-preserved buffer replace keeps the registration.
         if wouldChange, undoManager != nil { _undoCoherentApplyPending = true }
-        let result = try await revertToCheckpoint(pointer: pointer, checkpointId: checkpointId)
-        guard result.restoreOp != nil, let preTip else { return result }
+        let result = try await revertToCheckpoint(
+            pointer: pointer, checkpointId: checkpointId,
+            afterTheLastWait: { before = self.pageBeforeARestore() })
+        guard result.restoreOp != nil, let preTip = before.tip else { return result }
         registerRestoreUndo(
-            result: result, preTip: preTip, preParagraphs: preParagraphs,
-            acceptResponses: acceptResponses, undoManager: undoManager,
+            result: result, preTip: preTip, preParagraphs: before.paragraphs,
+            acceptResponses: before.acceptResponses, undoManager: undoManager,
             actionName: "Revert to Checkpoint",
             redo: { doc, undoManager in
                 do {
@@ -197,6 +171,29 @@ extension Document {
                 }
             })
         return result
+    }
+
+    /// What a restore's ⌘Z goes back to, as the page is now.
+    private struct PageBeforeARestore {
+        /// The tip the ⌘Z restores forward to; nil only on an empty log.
+        let tip: String?
+        /// Whether the restore changed text at all: the undo demands a real
+        /// compensating line when it did, and tolerates none when it did not
+        /// (the marker-only task-window rewind).
+        let paragraphs: [String: String]
+        /// Each accepted suggestion's original `userResponse`, by its creation
+        /// op's id: the undo's re-accept keeps the writer's recorded reply.
+        let acceptResponses: [String: String?]
+    }
+
+    private func pageBeforeARestore() -> PageBeforeARestore {
+        var acceptResponses: [String: String?] = [:]
+        for op in _opLogMirror where op.kind == .claudeAccept {
+            if let src = op.provenance?.sourceAnnotationId {
+                acceptResponses[src] = op.provenance?.userResponse
+            }
+        }
+        return PageBeforeARestore(tip: currentFoldBasis, paragraphs: paragraphs, acceptResponses: acceptResponses)
     }
 
     /// **The undo of a restore** — a rewind's (`restoreToOpUndoable`) and a

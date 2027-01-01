@@ -102,12 +102,15 @@ extension Document {
     ///
     /// The result's `revertCounts` is what the sheet previewed
     /// (`Restore.RevertCounts`), from the same two states this applied.
+    /// `afterTheLastWait`: as `restoreToOp`'s.
     public func revertToCheckpoint(
-        pointer: String, checkpointId: String
+        pointer: String, checkpointId: String,
+        afterTheLastWait: (@MainActor () throws -> Void)? = nil
     ) async throws -> RewindRestoreResult {
         try requireWritable("revertToCheckpoint")
         try requireRestorePermitted()
         try await flushBurstNow()
+        try afterTheLastWait?()
         let currentOps = _opLogMirror
         let then = currentOps.filter { $0.opId <= pointer }
         return try await restoreChapter(

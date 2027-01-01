@@ -65,9 +65,7 @@ final class RestoreUndoOverAMergeTests: XCTestCase {
                 pressedDuringTheMerge = a.doc.mergesInFlight > 0
                 return try await restore(a.doc, target, um)
             }
-            // Let the press run to its first real suspension: the flush's
-            // wait for this merge.
-            await Task.yield()
+            await self.parks(a.doc)   // in the flush's wait for this merge
         }
         try await a.merge()
         a.doc.mergeDeriveDidReturnForTesting = nil
@@ -88,6 +86,58 @@ final class RestoreUndoOverAMergeTests: XCTestCase {
                        "⌘Z returns to the page as it was at the press, B's merged words included")
         let cold = try await a.logged()
         XCTAssertEqual(cold, expected.joined(separator: "\n\n"), "and a cold derive agrees")
+    }
+
+    /// Returns once somebody waits on `doc`'s merge, other than `before`.
+    @discardableResult
+    private func parks(_ doc: Document, after before: Set<UUID> = [], line: UInt = #line) async -> Set<UUID> {
+        for _ in 0..<1_000_000 where doc.waitingOnAMerge.subtracting(before).isEmpty { await Task.yield() }
+        let waiting = doc.waitingOnAMerge.subtracting(before)
+        XCTAssertFalse(waiting.isEmpty, "premise: it waits for the merge", line: line)
+        return waiting
+    }
+
+    /// **The press's first wait gives up on the merge and its second sees it
+    /// land** (the restore flushes again): what ⌘Z returns to is taken after
+    /// the last of them. Disable experiment: keep the tip taken after the
+    /// first and ⌘Z takes B's words off the page for every device.
+    func test_theUndoOfARestoreWhoseSecondWaitSawTheMergeKeepsTheMergedWords() async throws {
+        for restore in [historyRestore, checkpointRevert] {
+            let rig = try await SyncRig.book("Alpha.\n\nBeta.\n\nGamma.", macs: 2, prefix: "restore-undo-merge")
+            self.rig = rig
+            let a = rig.macs[0], b = rig.macs[1]
+            let target = try XCTUnwrap(a.doc.opLogSnapshot.last).opId
+            a.type("Alpha.", "Alpha, typed on A.")
+            try await a.flush()
+            b.type("Gamma.", "Gamma, from B.\n\nDelta, from B.")
+            try await b.flush()
+            try b.send(to: a)
+
+            let um = UndoManager()
+            var press: Task<RewindRestoreResult, Error>?
+            a.doc.mergeWaitBoundForTesting = .milliseconds(50)
+            a.doc.mergeDeriveDidReturnForTesting = {
+                guard press == nil else { return }
+                press = Task { @MainActor in try await restore(a.doc, target, um) }
+                let first = await self.parks(a.doc)
+                a.doc.mergeWaitBoundForTesting = nil
+                await self.parks(a.doc, after: first)
+            }
+            try await a.merge()
+            a.doc.mergeDeriveDidReturnForTesting = nil
+            _ = try await XCTUnwrap(press).value
+            XCTAssertEqual(a.page().map(\.text), ["Alpha.", "Beta.", "Gamma."], "premise: restored")
+
+            um.undo()
+            await a.doc.awaitPendingUndoWork()
+
+            let expected = ["Alpha, typed on A.", "Beta.", "Gamma, from B.", "Delta, from B."]
+            XCTAssertEqual(a.page().map(\.text), expected)
+            let cold = try await a.logged()
+            XCTAssertEqual(cold, expected.joined(separator: "\n\n"), "and a cold derive agrees")
+            await rig.closeAll()
+            self.rig = nil
+        }
     }
 
     // MARK: - ⌘Z pressed while a merge is in flight (#177 U1)
@@ -156,7 +206,7 @@ final class RestoreUndoOverAMergeTests: XCTestCase {
             pressed = a.doc.mergesInFlight > 0
             restoreLines = a.restoreLines
             um.undo()
-            await Task.yield()   // the undo runs to its wait for this merge
+            await self.parks(a.doc)   // the undo runs to its wait for this merge
         }
         let said = try await notices {
             try await a.merge()
@@ -232,7 +282,7 @@ final class RestoreUndoOverAMergeTests: XCTestCase {
             guard !pressed else { return }
             pressed = a.doc.mergesInFlight > 0
             um.redo()
-            await Task.yield()
+            await self.parks(a.doc)
         }
         try await a.merge()
         a.doc.mergeDeriveDidReturnForTesting = nil

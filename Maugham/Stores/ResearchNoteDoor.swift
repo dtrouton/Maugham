@@ -477,10 +477,14 @@ final class ResearchNoteDoor {
     /// (`ResearchNoteExpectation`, #147 R2, #154 R4); when the door finds
     /// anything else it writes nothing and answers
     /// `.changedSinceTheCallerRead`. Nil — no expectation, as before.
+    /// `onlyWhile`: what else the caller made `text` from, asked with nothing
+    /// suspending between the answer and the write; a no is answered as
+    /// `expecting`'s is (#176 S1).
     /// `notesOnly`: a palette card is refused at every lookup (the
     /// assistant's `update_note`, ADR 0034; #156 N7).
     func save(_ itemId: String, text: String, by writer: ResearchWriter, restoring: String?,
-              mustLand: Bool, expecting: ResearchNoteExpectation? = nil, notesOnly: Bool = false,
+              mustLand: Bool, expecting: ResearchNoteExpectation? = nil,
+              onlyWhile: (@MainActor () -> Bool)? = nil, notesOnly: Bool = false,
               owner: ProjectStore? = nil,
               in store: DocumentStore) async -> ResearchNoteSave {
         if let entry = pending.removeValue(forKey: itemId) {
@@ -490,12 +494,13 @@ final class ResearchNoteDoor {
         }
         return await enqueue(itemId, text: text, by: writer, restoring: restoring,
                              source: .direct(mustLand: mustLand), expecting: expecting,
-                             notesOnly: notesOnly, owner: owner, in: store).asSave
+                             onlyWhile: onlyWhile, notesOnly: notesOnly, owner: owner, in: store).asSave
     }
 
     /// One save, queued behind any save of the same note already in flight.
     private func enqueue(_ itemId: String, text: String, by writer: ResearchWriter, restoring: String?,
-                         source: SaveSource, expecting: ResearchNoteExpectation? = nil, notesOnly: Bool = false,
+                         source: SaveSource, expecting: ResearchNoteExpectation? = nil,
+                         onlyWhile: (@MainActor () -> Bool)? = nil, notesOnly: Bool = false,
                          owner: ProjectStore? = nil,
                          in store: DocumentStore) async -> Outcome {
         enqueuedForTesting?(itemId)
@@ -510,8 +515,8 @@ final class ResearchNoteDoor {
             _ = await before?.value
             guard let self, let store else { return .notSavedSilently }
             return await self.write(itemId, text: text, by: writer, restoring: restoring,
-                                    source: source, expecting: expecting, notesOnly: notesOnly,
-                                    owner: owner, in: store)
+                                    source: source, expecting: expecting, onlyWhile: onlyWhile,
+                                    notesOnly: notesOnly, owner: owner, in: store)
         }
         inFlight[itemId] = (token, task)
         return await task.value
@@ -575,7 +580,8 @@ final class ResearchNoteDoor {
     /// — before the move arm, so a note a verb is moving is the caller's one
     /// refusal, never a notice too.
     private func write(_ itemId: String, text: String, by writer: ResearchWriter, restoring: String?,
-                       source: SaveSource, expecting: ResearchNoteExpectation? = nil, notesOnly: Bool,
+                       source: SaveSource, expecting: ResearchNoteExpectation? = nil,
+                       onlyWhile: (@MainActor () -> Bool)? = nil, notesOnly: Bool,
                        owner: ProjectStore?, in store: DocumentStore,
                        secondRead: Bool = false) async -> Outcome {
         let projectURL = store.projectURL
@@ -602,6 +608,7 @@ final class ResearchNoteDoor {
         // changed since the caller read it is the caller's one refusal, never
         // a move notice on top of it.
         if let expecting, !prior.meets(expecting) { return .changedSinceTheCallerRead }
+        if onlyWhile?() == false { return .changedSinceTheCallerRead }
         if case .missing = prior,
            (owner ?? store.projectStore)?.researchItemIsInFlightElsewhere(itemId) == true {
             // Silent: the span's end sets the timer again, and it lands then.
@@ -699,6 +706,8 @@ final class ResearchNoteDoor {
         case .gone where expecting != nil: return .changedSinceTheCallerRead
         case let missed: return unreachable(itemId, missed, text: text, source: source, in: store)
         }
+        // Again after the keep: nothing suspends from here to the file.
+        if onlyWhile?() == false { return .changedSinceTheCallerRead }
         do {
             try await store.performFileSave(path: pathNow, text: text, expecting: found)
         } catch FileSaveError.changedSinceRead where !secondRead {
@@ -707,8 +716,8 @@ final class ResearchNoteDoor {
             // as a version before the note is saved.
             researchNoteLog.error("\(pathNow, privacy: .public) changed after it was read; reading it again")
             return await write(itemId, text: text, by: writer, restoring: restoring, source: source,
-                               expecting: expecting, notesOnly: notesOnly, owner: owner, in: store,
-                               secondRead: true)
+                               expecting: expecting, onlyWhile: onlyWhile, notesOnly: notesOnly,
+                               owner: owner, in: store, secondRead: true)
         } catch ProjectStoreError.unsafeProjectPath(let refused, let reason) {
             store.logRefusedSave(path: refused, reason: reason)
             return unreachable(itemId, .refusedPath(item, pathNow), text: text, source: source, in: store)
@@ -1160,7 +1169,7 @@ extension DocumentStore {
     /// `expecting`: what the caller read when it made `text`
     /// (`ResearchNoteExpectation.of(bytes)`); the door writes nothing over
     /// anything else and answers `.changedSinceTheCallerRead`
-    /// (compare-and-swap, #147 R2, #154 R4).
+    /// (compare-and-swap, #147 R2, #154 R4). `onlyWhile`: as the door's.
     /// `notesOnly`: a palette card is refused, at the door's first lookup and
     /// again after its keep (`update_note`, ADR 0034; #156 N7).
     /// `from`: the project store asking, when one is (`ResearchNoteDoor.save`'s `owner`).
@@ -1168,10 +1177,11 @@ extension DocumentStore {
     func saveResearchNote(itemId: String, text: String, by writer: ResearchWriter = .writer,
                           restoring: String? = nil, mustLand: Bool = false,
                           expecting: ResearchNoteExpectation? = nil,
+                          onlyWhile: (@MainActor () -> Bool)? = nil,
                           notesOnly: Bool = false,
                           from projectStore: ProjectStore? = nil) async -> ResearchNoteSave {
         await researchNoteDoor.save(itemId, text: text, by: writer, restoring: restoring,
-                                    mustLand: mustLand, expecting: expecting, notesOnly: notesOnly,
+                                    mustLand: mustLand, expecting: expecting, onlyWhile: onlyWhile, notesOnly: notesOnly,
                                     owner: projectStore, in: self)
     }
 

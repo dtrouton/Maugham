@@ -351,6 +351,7 @@ extension ProjectStore {
             throw ProjectStoreError.fileSystemError(
                 "Piece not found or not a loose piece: \(pieceId)")
         }
+        try documentStore?.refuseWhileLanding([piecePath])
         // **One promotion at a time** (fix round 1, M1). The save panel is
         // not modal and nothing else serialises the verb, so a second
         // promotion — of this piece or another — could start while one is

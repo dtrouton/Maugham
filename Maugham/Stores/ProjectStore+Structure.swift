@@ -1098,7 +1098,8 @@ extension ProjectStore {
     }
 
     /// `openNewPiece` for the piece a new project was made with, which is in the
-    /// binder already: its landing holds it from here.
+    /// binder already: its landing holds it from here, if it does not yet
+    /// (`ImportLanding` takes the hold as the project's session opens).
     func openFirstPiece(_ item: StructureItem, holding text: String, _ landing: NewPieceLanding) async throws {
         if let path = item.path { documentStore?.withdrawForLanding(path: path, by: landing.hold) }
         defer { documentStore?.landingIsOver(landing.hold) }
@@ -1532,7 +1533,7 @@ extension ProjectStore {
 struct NewPieceLanding {
     /// What holds the piece's path until the landing is over
     /// (`DocumentStore.withdrawForLanding`).
-    let hold = UUID()
+    var hold = UUID()
     /// The words it opens with, asked once it has an id and a path: a figure in
     /// them is made with both.
     let text: @MainActor (StructureItem) async throws -> String

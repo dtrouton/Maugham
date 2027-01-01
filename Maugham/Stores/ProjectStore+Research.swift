@@ -220,7 +220,8 @@ extension ProjectStore {
     @discardableResult
     public func addResearchTextNote(
         parentId: String?,
-        title: String = "Untitled Note"
+        title: String = "Untitled Note",
+        keepingTitle: Bool = false
     ) async throws -> ResearchItem {
         try refuseAddingToAHeldFolder(parentId: parentId)
         let folderPath = try newNoteFolder(parentId: parentId)
@@ -228,7 +229,9 @@ extension ProjectStore {
         try FileManager.default.createDirectory(
             at: parentFolder, withIntermediateDirectories: true)
 
-        // Dedup title against existing siblings (numeric suffix)
+        // Dedup title against existing siblings (numeric suffix), unless the
+        // caller finds the note by `title` again (`keepingTitle`: Scribe's,
+        // beside a page that may be called the same).
         let siblings: [ResearchItem]
         if let parentId,
            let parent = findResearchItem(id: parentId, in: manifest.research) {
@@ -239,7 +242,7 @@ extension ProjectStore {
         let existingTitles = Set(siblings.map { $0.title })
         var resolvedTitle = title
         var counter = 2
-        while existingTitles.contains(resolvedTitle) {
+        while !keepingTitle, existingTitles.contains(resolvedTitle) {
             resolvedTitle = "\(title) \(counter)"
             counter += 1
         }

@@ -630,4 +630,48 @@ final class InboxNotebookFilingTests: XCTestCase {
         XCTAssertEqual(second.children?.map(\.title), ["Page 1", "Page 2"])
         XCTAssertEqual(TreeWalk.find(id: first.id, in: store.manifest.research)?.children?.count, 3)
     }
+
+    /// **A group is this set's only where its pages stand in the set's order**,
+    /// each at its own place or earlier by no more pages than the set lost.
+    /// Nothing is missing here, so a notebook holding the set's second
+    /// photograph as its Page 1, or the two the other way round, is another.
+    /// Disable experiment: match a child at any place and the old notebook is
+    /// taken for this one, its pages out of order.
+    func test_aNotebookHoldingTheSetsPagesOutOfPlaceIsAnotherOne() async throws {
+        for (old, new) in [(["X"], ["Y", "X", "Z"]), (["A"], ["B", "A"]), (["X", "Y"], ["Y", "X"])] {
+            let (url, store, inbox) = try await openProject()
+            func seed(_ batch: String, _ photographs: [String]) async throws -> InboxPageSet.PageSet {
+                let set = try await seedSet(url, inbox, pages: photographs.count, batch: batch)
+                for (page, bytes) in zip(set.pages, photographs) { try Data(bytes.utf8).write(to: asset(url, page)) }
+                return set
+            }
+            let first = try await inbox.fileAsNotebook(try await seed("B1", old), projectStore: store)
+            let second = try await inbox.fileAsNotebook(try await seed("B2", new), projectStore: store)
+
+            XCTAssertNotEqual(second.id, first.id, "\(old) then \(new)")
+            XCTAssertEqual(second.children?.map(\.title), (1...new.count).map { "Page \($0)" })
+            XCTAssertEqual(try second.children?.map { try bytes(url, $0) }, new)
+            let before = TreeWalk.find(id: first.id, in: store.manifest.research)?.children ?? []
+            XCTAssertEqual(try before.map { try bytes(url, $0) }, old, "the first is as it was")
+        }
+    }
+
+    /// A page's number is what its title says, which the writer can type: one
+    /// past this set's, or any set's, is no page of it, and stops nothing.
+    /// Disable experiment: take any `Int` and this stops the app.
+    func test_aPageNumberNoSetHasIsNoPage() async throws {
+        for number in ["50", "\(Int.max)", "\(Int.min)", "0", "-1"] {
+            let (url, store, inbox) = try await openProject()
+            let first = try await inbox.fileAsNotebook(try await seedSet(url, inbox, pages: 1, batch: "B1"), projectStore: store)
+            let page = try XCTUnwrap(first.children?.first)
+            try await store.updateResearchItem(id: page.id, title: "Page \(number)")
+            let set = try await seedSet(url, inbox, pages: 2, batch: "B2")
+            try Data("the bytes of B1 page 1".utf8).write(to: asset(url, set.pages[0]))
+
+            let second = try await inbox.fileAsNotebook(set, projectStore: store)
+
+            XCTAssertNotEqual(second.id, first.id, number)
+            XCTAssertEqual(second.children?.map(\.title), ["Page 1", "Page 2"], number)
+        }
+    }
 }

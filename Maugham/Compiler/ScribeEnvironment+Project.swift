@@ -179,9 +179,11 @@ enum ScribeIngest {
     ///
     /// **The page's title and the page order are the manifest's at the write**
     /// (#176 S1): asked after the last suspension, each time round, never
-    /// carried from the run. A rename whose marker line is not carried into
-    /// the note yet is read as carried (`ProjectStore.carryingMarkers`), or
-    /// the page would get a second section beside its old one.
+    /// carried from the run, and asked again by the note door just before the
+    /// file is written (`stands`), since the save waits too. A rename whose
+    /// marker line is not carried into the note yet is read as carried
+    /// (`ProjectStore.carryingMarkers`), or the page would get a second section
+    /// beside its old one.
     @MainActor
     static func land(_ landing: ScribeOrchestrator.Landing, store: ProjectStore,
                      documentStore: DocumentStore, projectURL: URL) async -> ScribeOrchestrator.Landed {
@@ -191,10 +193,14 @@ enum ScribeIngest {
         guard landing.stillWanted() else { return .abandoned }
         let text = landing.read.blank ? "" : landing.read.text
 
-        for _ in 1...2 {
+        // Twice over a note that stands; a new one somebody wrote in first is one more.
+        for _ in 1...3 {
             guard let note = transcriptionNote(in: landing.notebookId, store: store) else {
-                return await landOnANewNote(landing, text: text, store: store,
-                                            documentStore: documentStore, projectURL: projectURL)
+                if let landed = await landOnANewNote(landing, text: text, store: store,
+                                                     documentStore: documentStore, projectURL: projectURL) {
+                    return landed
+                }
+                continue
             }
             await documentStore.settleResearchNoteEdits(itemId: note.id)
             guard landing.stillWanted() else { return .abandoned }
@@ -219,7 +225,8 @@ enum ScribeIngest {
             let newBody = sections.replacingSection(forPage: title, with: text, pageOrder: here.order)
             switch await documentStore.saveResearchNote(
                 itemId: note.id, text: newBody, by: .assistant, mustLand: true,
-                expecting: current.bytes, notesOnly: true, from: store) {
+                expecting: current.bytes, onlyWhile: { stands(here, landing, in: store) },
+                notesOnly: true, from: store) {
             case .saved:
                 return recordRead(landing, text: text, at: here.place, in: store)
             case .changedSinceTheCallerRead:
@@ -254,15 +261,26 @@ enum ScribeIngest {
         return .here(Here(place: place, order: notebook.pages.map(\.title)))
     }
 
-    /// The first page that lands makes the note (D4), as `add_note` does.
+    /// Whether what `landing` was written from is still so: the page's title and
+    /// the order, the notebook open to writing, and the run wanted.
+    @MainActor
+    private static func stands(_ here: Here, _ landing: ScribeOrchestrator.Landing, in store: ProjectStore) -> Bool {
+        guard landing.stillWanted(), case .here(let now) = present(landing, in: store) else { return false }
+        return now.place.page.title == here.place.page.title && now.order == here.order
+    }
+
+    /// The first page that lands makes the note (D4), as `add_note` does. The
+    /// writer sees it before its text lands, so it is saved over the empty file
+    /// only; nil where it is theirs by then, or the notebook changed: `land`
+    /// goes round again and finds the note as it stands.
     @MainActor
     private static func landOnANewNote(_ landing: ScribeOrchestrator.Landing, text: String,
                                        store: ProjectStore, documentStore: DocumentStore,
-                                       projectURL: URL) async -> ScribeOrchestrator.Landed {
+                                       projectURL: URL) async -> ScribeOrchestrator.Landed? {
         if case .nowhere(let landed) = present(landing, in: store) { return landed }
         let created: ResearchItem
         do {
-            created = try await store.addResearchTextNote(parentId: landing.notebookId, title: noteTitle)
+            created = try await store.addResearchTextNote(parentId: landing.notebookId, title: noteTitle, keepingTitle: true)
         } catch {
             return .failed(error.localizedDescription)
         }
@@ -274,14 +292,23 @@ enum ScribeIngest {
         switch present(landing, in: store) {
         case .here(let now): here = now
         case .nowhere(let landed):
-            _ = await store.takeBackUnsavedNewNote(
-                created, refusal: ProjectStoreError.researchTextNotSaved(title: created.title))
-            return landed
+            return await takeBack(created, after: landed, store: store, documentStore: documentStore)
         }
         let newBody = TranscriptionSections(parsing: "")
             .replacingSection(forPage: here.place.page.title, with: text, pageOrder: here.order)
         let saved = await documentStore.saveResearchNote(
-            itemId: created.id, text: newBody, by: .assistant, mustLand: true, from: store)
+            itemId: created.id, text: newBody, by: .assistant, mustLand: true,
+            expecting: .of(Data()), onlyWhile: { stands(here, landing, in: store) }, from: store)
+        // A file that will not read is a save that failed, not a note to go back to.
+        if saved == .changedSinceTheCallerRead, body(of: created, store: store) != nil {
+            guard landing.stillWanted() else {
+                return await takeBack(created, after: .abandoned, store: store, documentStore: documentStore)
+            }
+            if case .nowhere(let landed) = present(landing, in: store) {
+                return await takeBack(created, after: landed, store: store, documentStore: documentStore)
+            }
+            return nil
+        }
         guard case .saved = saved else {
             // The empty note goes, so the next read makes one note, not two.
             let error = await store.takeBackUnsavedNewNote(
@@ -291,6 +318,33 @@ enum ScribeIngest {
             return .failed(error.localizedDescription)
         }
         return recordRead(landing, text: text, at: here.place, in: store)
+    }
+
+    /// The note made for a page that then landed nowhere goes again, unless the
+    /// writer has written in it: then it is theirs, and the next page's. What
+    /// the take-back leaves behind is told with the run's own sentence, or in a
+    /// notice where the run has none to say.
+    @MainActor
+    private static func takeBack(_ created: ResearchItem, after landed: ScribeOrchestrator.Landed,
+                                 store: ProjectStore, documentStore: DocumentStore) async -> ScribeOrchestrator.Landed {
+        await documentStore.settleResearchNoteEdits(itemId: created.id)
+        if let written = body(of: created, store: store), !written.text.isEmpty { return landed }
+        let why: String
+        switch landed {
+        case .refused(let sentence): why = sentence
+        case .abandoned: why = "Reading stopped."
+        default: why = "The page is no longer in the notebook."
+        }
+        let said = await store.takeBackUnsavedNewNote(created, refusal: NoteNotNeeded(errorDescription: why))
+        guard !(said is NoteNotNeeded) else { return landed }
+        if case .refused = landed { return .refused(said.localizedDescription) }
+        MaughamEvent.postNotice(said.localizedDescription, projectURL: documentStore.projectURL)
+        return landed
+    }
+
+    /// Why a note that was made is taken back; itself again when it went whole.
+    private struct NoteNotNeeded: LocalizedError {
+        let errorDescription: String?
     }
 
     /// The record, after the note's text landed: `read`, the hash of what

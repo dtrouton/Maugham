@@ -213,6 +213,26 @@ final class ImportLandingHoldTests: XCTestCase {
         }
     }
 
+    /// Promoting stages the piece's file itself, past the movers, so it asks
+    /// before it plans or closes anything. Disable experiment: drop the ask and
+    /// the piece becomes a project under its landing.
+    func test_aPieceThatIsLandingIsNotPromoted() async throws {
+        try await another(.collection)
+        let destination = root.appendingPathComponent("The Net alone")
+        var said: Error?
+        let made = try await add { item in
+            do { _ = try await self.store.promotePieceToProject(pieceId: item.id, destination: destination) } catch { said = error }
+            return Self.words
+        }
+        XCTAssertEqual(said as? ManuscriptBeingImported, .init(title: "The Net"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
+        let document = try await load(made)
+        XCTAssertEqual(document.displayText, Self.words)
+        await document.close()
+        _ = try await store.promotePieceToProject(pieceId: made.id, destination: destination)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: destination.path), "once it has landed it can be")
+    }
+
     func test_claudeIsToldToTryAgain() {
         let payload = MCPToolsCallHandler.toolErrorPayload(for: ManuscriptBeingImported(title: "The Net"))
         XCTAssertEqual(payload.error, "being_imported")
