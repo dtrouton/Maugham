@@ -888,10 +888,11 @@ final class InboxStore {
     ///
     /// **RULING-8's convergence, with no recorded batch id**: a group at the
     /// destination with this role and the filing's title (or `title (N)`),
-    /// empty or holding only this set's pages each as `Page k` for its place
+    /// empty or holding this set's pages as `Page k`, known by their bytes
     /// (`pagesHeld`), is the earlier attempt's and is reused, and a page
     /// already in it is not copied again. One act per set at a time
-    /// (`whileFiling`).
+    /// (`whileFiling`), but a page may still be promoted on its own meanwhile
+    /// (`promote_inbox_entry`): it is passed over and the rest are filed.
     @discardableResult
     func fileAsNotebook(
         _ set: InboxPageSet.PageSet, projectStore: ProjectStore,
@@ -918,16 +919,16 @@ final class InboxStore {
         _ set: InboxPageSet.PageSet, projectStore: ProjectStore,
         scope: ResearchScope, role: ResearchRole?
     ) async throws -> ResearchItem {
-        let pages = try set.pages.map { page -> InboxEntry in
-            guard let current = entries.first(where: { $0.id == page.id }) else {
-                throw InboxError.entryNotFound(page.id)
-            }
-            return current
+        // A page promoted or trashed since the row was drawn is no longer the set's.
+        let pages = set.pages.compactMap { page in entries.first { $0.id == page.id } }
+        guard let first = pages.first else {
+            throw InboxError.entryNotFound(set.pages.first?.id ?? set.batchId)
         }
+        let gone = set.missing.count + set.pages.count - pages.count
         let assets = pages.compactMap { page in
             assetURL(for: page).flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
         }
-        if let refusal = InboxPagesRow(pageSet: set, arrived: assets.count, thumbnails: []).filingRefusal {
+        if let refusal = InboxPagesRow.filingRefusal(waiting: pages.count - assets.count) {
             throw InboxError.setNotReady(refusal)
         }
         // Another chapter's research this Mac may not change (RULING-65): the
@@ -937,49 +938,80 @@ final class InboxStore {
            let refusal = await ds.settledResearchTextRefusal(forANewNoteIn: scope, in: projectStore) {
             throw ProjectStoreError.researchNotThisMacs(lockLine: refusal.lockLine)
         }
-        let title = Self.filingTitle(for: pages[0].createdAt, role: role)
+        let title = Self.filingTitle(for: first.createdAt, role: role)
         let group = try await projectStore.findOrCreateResearchGroup(
             scope: scope, title: title, role: role
         ) { candidate in
             guard candidate.role == role, Self.isFilingTitle(candidate.title, of: title) else { return false }
             let children = candidate.children ?? []
             return children.isEmpty
-                || Self.pagesHeld(by: children, of: assets, projectStore: projectStore) != nil
+                || Self.pagesHeld(by: children, of: assets, gone: gone, projectStore: projectStore) != nil
         }
-        let held = Self.pagesHeld(
-            by: TreeWalk.find(id: group.id, in: projectStore.manifest.research)?.children ?? [],
-            of: assets, projectStore: projectStore) ?? [:]
+        let children = TreeWalk.find(id: group.id, in: projectStore.manifest.research)?.children ?? []
+        var filed = Self.pagesHeld(by: children, of: assets, gone: gone, projectStore: projectStore) ?? []
+        var numbers = Set(children.compactMap(Self.pageNumber))
         if let hook = filingWillCopyForTesting { await hook() }
-        for (index, asset) in assets.enumerated() where held[index] == nil {
+        for (index, asset) in assets.enumerated() where !filed.contains(index) {
+            // Promoted on its own while the others were copied: not this filing's.
+            if hasLeftTheInbox(pages[index].id) { continue }
+            // Its place among the pages in the group, or past every title there
+            // when a page that has since gone elsewhere holds that one.
+            var number = filed.filter { $0 < index }.count + 1
+            if numbers.contains(number) { number = (numbers.max() ?? 0) + 1 }
             _ = try await projectStore.addResearchAsset(
-                parentId: group.id, fromURL: asset, title: "Page \(index + 1)")
+                parentId: group.id, fromURL: asset, title: "Page \(number)")
+            filed.insert(index)
+            numbers.insert(number)
         }
-        try await updateStatusesThrowing(ids: pages.map(\.id), to: .promoted)
-        for (page, asset) in zip(pages, assets) {
-            await trashPromotedAsset(asset, entry: page, projectStore: projectStore)
+        guard !filed.isEmpty else { throw InboxError.entryNotFound(first.id) }
+        // What is still in the inbox of what was filed; a page that left it
+        // meanwhile keeps the state, and the original, it was given.
+        let flipping = filed.sorted().filter { !hasLeftTheInbox(pages[$0].id) }
+        try await updateStatusesThrowing(ids: flipping.map { pages[$0].id }, to: .promoted)
+        for index in flipping {
+            await trashPromotedAsset(assets[index], entry: pages[index], projectStore: projectStore)
         }
         return TreeWalk.find(id: group.id, in: projectStore.manifest.research) ?? group
     }
 
-    /// **The pages a group already holds**: page index → the child holding
-    /// it. Nil when any child is not this set's page — titled `Page k` for the
-    /// place it would get AND holding that page's bytes — so a group is
-    /// adopted only as an earlier attempt at THIS set, never a group of the
-    /// same photographs the writer made or filed before.
+    /// Whether `id` was read from the inbox and is no longer in it: promoted,
+    /// or trashed. False for one the last read knows nothing of (a refused
+    /// read), so nothing is passed over on its account.
+    private func hasLeftTheInbox(_ id: String) -> Bool {
+        appliedManifestIDs.contains(id) && !entries.contains { $0.id == id }
+    }
+
+    /// `k` for a child titled `Page k`.
+    private static func pageNumber(_ child: ResearchItem) -> Int? {
+        child.title.hasPrefix("Page ") ? Int(child.title.dropFirst(5)) : nil
+    }
+
+    /// **The pages a group already holds**, by index, known by their bytes: a
+    /// page's place moves when another of its set leaves the inbox (#176 S2).
+    /// Nil when the group is not an earlier attempt at THIS set (one of the
+    /// same photographs the writer made, or filed before): a child that is not
+    /// a photograph titled `Page k`, no page of this set at all, or more
+    /// photographs that are not its pages than `gone`, the pages the set has
+    /// lost since.
     private static func pagesHeld(
-        by children: [ResearchItem], of pages: [URL], projectStore: ProjectStore
-    ) -> [Int: ResearchItem]? {
-        var held: [Int: ResearchItem] = [:]
+        by children: [ResearchItem], of pages: [URL], gone: Int, projectStore: ProjectStore
+    ) -> Set<Int>? {
+        var held: Set<Int> = []
+        var others = 0
         for child in children {
-            guard child.type == .asset, let path = child.path,
-                  child.title.hasPrefix("Page "), let number = Int(child.title.dropFirst(5)),
-                  pages.indices.contains(number - 1), held[number - 1] == nil,
-                  let url = try? projectStore.resolvedProjectPath(path),
-                  FileManager.default.contentsEqual(atPath: url.path, andPath: pages[number - 1].path)
-            else { return nil }
-            held[number - 1] = child
+            guard child.type == .asset, let path = child.path, let number = pageNumber(child),
+                  let url = try? projectStore.resolvedProjectPath(path) else { return nil }
+            // Its own place first: the usual answer, and two alike stay apart.
+            let places = [number - 1].filter(pages.indices.contains) + pages.indices
+            if let index = places.first(where: { place in
+                !held.contains(place) && FileManager.default.contentsEqual(atPath: url.path, andPath: pages[place].path)
+            }) {
+                held.insert(index)
+            } else {
+                others += 1
+            }
         }
-        return held
+        return held.isEmpty || others > gone ? nil : held
     }
 
     /// `Notebook, 20 December 2026` (or `Photographs, …` for a plain group),
@@ -1440,8 +1472,9 @@ struct InboxPagesRow: Identifiable, Equatable {
     /// Canvas, Promote to Palette) are not offered yet; nil when they are. A
     /// photograph not yet here blocks (its bytes are not here to copy); a
     /// page taken out of the set does not.
-    var filingRefusal: String? {
-        let waiting = pages.count - arrived
+    var filingRefusal: String? { Self.filingRefusal(waiting: pages.count - arrived) }
+
+    static func filingRefusal(waiting: Int) -> String? {
         guard waiting > 0 else { return nil }
         return waiting == 1
             ? "1 page hasn\u{2019}t arrived from iCloud yet."

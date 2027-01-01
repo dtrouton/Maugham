@@ -30,7 +30,7 @@ Every file in `Maugham/Stores/` appears once.
 - `ProjectStore+Citation.swift` — `updateCitation(researchId:_:)`, citation details' one door (inspector and MCP), and `suggestedCitationKey`.
 - `ProjectStore+Profile.swift` — `setProfile`/`setSwitch`, the one door the Report profile and its switches are written through; a profile the kind cannot carry throws `profileNotOffered`; turning a Report's profile off writes the project's title over an "Untitled" publish config.
 - `ProjectStore+ResearchMove.swift` — `moveResearchItems(ids:to:atIndex:)`, `ResearchMoveTarget`, `researchDedupedNotePair`, `ResearchRole.hasAFixedHome`. Tripwire 14.
-- `ProjectStore+Notebook.swift` — `makeNotebook(ids:)` (`NotebookShape`), `setResearchGroupRole`; `carryTranscriptionMarker`, a renamed page's marker line.
+- `ProjectStore+Notebook.swift` — `makeNotebook(ids:)` (`NotebookShape`), `setResearchGroupRole`; `carryTranscriptionMarker`, a renamed page's marker.
 - `ProjectStore+CollectionPieces.swift` — Collection loose pieces, `movePiece`/`renamePiece`, `promotePieceToProject` (answers `PiecePromotion`: url, `figureProblems`, `figureNotice`) and its staging rollback. Tripwire 14.
 - `ProjectStore+References.swift` — Collection project-references (Mac-local, ADR 0009): `resolveReference`, `relinkReference`.
 - `ProjectStore+WikiLink.swift` — `[[…]]` title resolution (`WikiLinkProject` conformance).
@@ -378,7 +378,7 @@ Two things deliberately live elsewhere:
 - **The retry converges**: the node id is `cap-<entryId>`, and the image arm asks `CanvasCapture.existingNode` before `ingestCanvasAsset`.
 - **No MCP path writes the inbox onto the canvas.**
 - **`InboxTranscriptionWorker` is poked on every inbox change**, audio or not.
-- **A page set is one row (Core's `InboxPageSet`); taken-out pages never block, late photographs do.** `fileAsNotebook` asks RULING-65, adopts only this set's group (title, role, children `Page k` by bytes), copies the rest, flips in one batch, retires originals; `whileFiling` allows one act per set.
+- **A page set is one row (Core's `InboxPageSet`); taken-out pages never block, late photographs do.** `fileAsNotebook` asks RULING-65, adopts only this set's group (title, role, children `Page k` by bytes), copies the rest, flips those still there in one batch, retires originals; `whileFiling`: one act per set.
 - **Make Notebook / Not a Notebook are `makeNotebook(ids:)` / `setResearchGroupRole`**: one answer (`NotebookShape.of`) offers and acts; RULING-65 is asked once, first. A group's notes are not pages (D13).
 - **A photograph is transcribed as a set of one** (`fileAsNotebook(photo:)`, `PageSet.ofOne`). A promoted piece carries its notebook records as its note records.
 

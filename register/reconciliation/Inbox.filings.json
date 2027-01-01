@@ -152,7 +152,7 @@
   "outcome": "COMPLIES",
   "ruling": "RULING-7",
   "clause_that_reaches_it": "Maugham never misrepresents a failure",
-  "why_in_scope": "every fallible write (group, copies) precedes the one throwing flip of every page, and the originals are retired after it: a failure never reports a page filed that is not, and never strands a .new page without its original",
+  "why_in_scope": "every fallible write (group, copies) precedes the one throwing flip of every page still in the inbox, and the originals are retired after it: a failure never reports a page filed that is not, and never strands a .new page without its original",
   "intent_expressed_when": "contemporaneous (plan 1 D5)",
   "call_path": "InboxPane set row → InboxStore.fileAsNotebook",
   "violation_or_enhancement": "enhancement — a new verb built to the promote siblings' order",
@@ -160,7 +160,7 @@
    "commit": "Task 6 of claude/handwritten-pages (Handwritten pages T6)",
    "date": "2026-12-20",
    "authorised_by": "RULING-7 (standing)",
-   "pinned_by": "InboxNotebookFilingTests.test_aFailedFlipLeavesEverythingAndTheRetryConverges; InboxNotebookFilingTests.test_aSetWaitingOnAPhotographIsRefusedBeforeAnythingIsMade; InboxNotebookFilingTests.test_aSetWithAPageTakenOutFilesThePagesPresent; InboxNotebookFilingTests.test_twoFilingsOfOneSetAtOnceMakeOneNotebook; InboxNotebookFilingTests.test_aSealThatFailsAfterTheFlipLandedIsNotAFailedFiling; ResearchPostureTests.test_filingANotebookIntoAnotherChapterIsRefusedBeforeAnythingIsMade"
+   "pinned_by": "InboxNotebookFilingTests.test_aFailedFlipLeavesEverythingAndTheRetryConverges; InboxNotebookFilingTests.test_aSetWaitingOnAPhotographIsRefusedBeforeAnythingIsMade; InboxNotebookFilingTests.test_aSetWithAPageTakenOutFilesThePagesPresent; InboxNotebookFilingTests.test_twoFilingsOfOneSetAtOnceMakeOneNotebook; InboxNotebookFilingTests.test_aSealThatFailsAfterTheFlipLandedIsNotAFailedFiling; InboxNotebookFilingTests.test_aPagePromotedWhileItsSetIsFiledDoesNotFailTheOthers; InboxNotebookFilingTests.test_aPagePromotedAfterItsCopyIsLeftAsItWasPromoted; ResearchPostureTests.test_filingANotebookIntoAnotherChapterIsRefusedBeforeAnythingIsMade"
   }
  },
  {
@@ -176,7 +176,7 @@
    "commit": "Task 6 of claude/handwritten-pages (Handwritten pages T6)",
    "date": "2026-12-20",
    "authorised_by": "RULING-8 (standing)",
-   "pinned_by": "InboxNotebookFilingTests.test_aRetryAfterTheCopiesReusesTheGroupAndCopiesNothing; InboxNotebookFilingTests.test_aCopyFailingPartwayIsFinishedByTheRetryInOrder; InboxNotebookFilingTests.test_anEmptyNotebookLeftByAFailureIsReused; InboxNotebookFilingTests.test_keepAsPhotographsNeverAdoptsAGroupTheWriterMadeUnderAnotherTitle; InboxNotebookFilingTests.test_anEarlierNotebookOfTheSamePhotographsUnderAnotherDayIsNotAdopted"
+   "pinned_by": "InboxNotebookFilingTests.test_aRetryAfterTheCopiesReusesTheGroupAndCopiesNothing; InboxNotebookFilingTests.test_aCopyFailingPartwayIsFinishedByTheRetryInOrder; InboxNotebookFilingTests.test_anEmptyNotebookLeftByAFailureIsReused; InboxNotebookFilingTests.test_keepAsPhotographsNeverAdoptsAGroupTheWriterMadeUnderAnotherTitle; InboxNotebookFilingTests.test_anEarlierNotebookOfTheSamePhotographsUnderAnotherDayIsNotAdopted; InboxNotebookFilingTests.test_aRetryAfterAPageLeftCopiesNoPageTwice; InboxNotebookFilingTests.test_aRetrysCopyNeverTakesAnotherPagesTitle; InboxNotebookFilingTests.test_aSetSharingOnePhotographWithAFiledNotebookIsItsOwn"
   }
  },
  {
