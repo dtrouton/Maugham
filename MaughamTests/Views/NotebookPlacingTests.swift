@@ -376,4 +376,32 @@ final class NotebookPlacingTests: XCTestCase {
         guard case .placed(_, let pages) = outcome else { return XCTFail("\(outcome)") }
         XCTAssertEqual(pages, ["Page 1"])
     }
+
+    /// **Copy Text copies what is checked at the press** (#176 S5): a check
+    /// taken back since the sheet opened is not copied, and said; with none
+    /// left nothing is put, so the clipboard is as it was. Disable experiment:
+    /// put the sheet's own composition and page 3's words are copied.
+    func test_copyTextCopiesWhatIsCheckedAtThePress() async throws {
+        let book = try await book(.novel)
+        let composed = await NotebookPlacing.composition(of: book.notebook.id, store: book.store)
+        let sheet = try XCTUnwrap(composed)
+        let pages = try XCTUnwrap(book.notebook.children)
+        var put: [String] = []
+        func press() async -> NotebookPlacing.Copied {
+            await NotebookPlacing.copy(notebookId: book.notebook.id, store: book.store, named: sheet.placed,
+                                       put: { put.append($0) })
+        }
+
+        let whole = await press()
+        XCTAssertEqual(whole, .copied(leftOut: nil))
+        ScribeIngest.updatePage(pages[2].id, of: book.notebook.id, in: book.store) { $0.confirmedHash = nil }
+        let fewer = await press()
+        XCTAssertEqual(fewer, .copied(leftOut: "Page 3 is no longer checked, so it was left out."))
+        XCTAssertEqual(put, ["\(Self.words(1))\n\n\(Self.words(3))", Self.words(1)])
+
+        ScribeIngest.updatePage(pages[0].id, of: book.notebook.id, in: book.store) { $0.confirmedHash = nil }
+        let none = await press()
+        XCTAssertEqual(none, .failed(NotebookPlacing.nothingChecked))
+        XCTAssertEqual(put.count, 2, "the clipboard is not cleared")
+    }
 }
