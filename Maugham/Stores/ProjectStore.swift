@@ -113,6 +113,11 @@ public enum ProjectStoreError: Error, Equatable {
     /// `DocumentStore.settledResearchTextRefusal`): refused before anything
     /// moves. Says the line the locked editor shows.
     case researchNotThisMacs(lockLine: String)
+    /// Something new was asked into a Research group, or a piece's research
+    /// folder, while a move or rename held it (#150,
+    /// `refuseAddingToAHeldFolder`). Refused before any file is made. `title`
+    /// is the group's, or the piece's.
+    case researchBeingMoved(title: String)
     /// The note door wrote nothing for this Research text (a palette card's
     /// save whose earlier version could not be kept, a file that would not
     /// read, a failed write: the door has already said why in a notice; or a
@@ -213,6 +218,8 @@ extension ProjectStoreError: LocalizedError {
             return "“\(title)” isn’t inside Research, so Maugham didn’t write it."
         case .researchNotThisMacs(let lockLine):
             return lockLine
+        case .researchBeingMoved(let title):
+            return "Couldn’t add to “\(title)”: it was being moved just then. Try again in a moment."
         case .researchTextNotSaved(let title):
             return Self.couldNotSave(title) + ", so it is as it was."
         case .profileFromNewerBuild:
@@ -377,7 +384,9 @@ public final class ProjectStore {
     /// read by the note door: a save that finds such a note's file missing
     /// is not written afresh at the old path (tripwire 14) and waits on
     /// nothing — a timer's text stays pending, any other is kept aside or
-    /// not made, and said (`ResearchNoteDoor.write`).
+    /// not made, and said (`ResearchNoteDoor.write`). It holds a renumbered or
+    /// renamed piece's own id too, for its research folder, which nothing may
+    /// be added to meanwhile (`refuseAddingToAHeldFolder`).
     @ObservationIgnored internal var researchItemsInFlightCounts: [String: Int] = [:]
     /// The piece a promotion is moving now, if any (`promotePieceToProject`):
     /// one promotion at a time per Collection (shell p4 Task 11 fix round 1,

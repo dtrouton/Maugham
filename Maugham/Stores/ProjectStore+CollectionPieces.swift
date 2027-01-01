@@ -1104,6 +1104,7 @@ extension ProjectStore {
         pieceId: String, title: String
     ) async throws -> ResearchItem {
         let (_, _, researchFolder) = try resolveLoosePiece(pieceId)
+        try refuseAddingToAHeldFolder(parentId: nil, folder: researchFolder)
         let researchFolderURL = try resolvedProjectPathToChange(researchFolder)
         try FileManager.default.createDirectory(
             at: researchFolderURL, withIntermediateDirectories: true)
@@ -1142,6 +1143,7 @@ extension ProjectStore {
         pieceId: String, fromURL sourceURL: URL
     ) async throws -> ResearchItem {
         let (_, _, researchFolder) = try resolveLoosePiece(pieceId)
+        try refuseAddingToAHeldFolder(parentId: nil, folder: researchFolder)
         let researchFolderURL = try resolvedProjectPathToChange(researchFolder)
         try FileManager.default.createDirectory(
             at: researchFolderURL, withIntermediateDirectories: true)
@@ -1193,6 +1195,7 @@ extension ProjectStore {
         pieceId: String, title: String, url linkURL: String
     ) async throws -> ResearchItem {
         let (_, _, researchFolder) = try resolveLoosePiece(pieceId)
+        try refuseAddingToAHeldFolder(parentId: nil, folder: researchFolder)
         let baseTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let resolvedTitle = baseTitle.isEmpty ? "Untitled Link" : baseTitle
         let slug = Slugifier.slug(from:resolvedTitle)
@@ -1220,17 +1223,19 @@ extension ProjectStore {
 
     /// Bulk-import files into a piece's research/ folder. Returns all created
     /// items; individual file failures are skipped silently (caller can inspect
-    /// the returned count to detect partial failures).
+    /// the returned count to detect partial failures). A piece being moved is
+    /// refused, as every other way in is.
     @discardableResult
     public func importPieceResearchFiles(
         pieceId: String, urls: [URL]
     ) async throws -> [ResearchItem] {
         var imported: [ResearchItem] = []
         for fileURL in urls {
-            if let item = try? await addPieceResearchAsset(
-                pieceId: pieceId, fromURL: fileURL) {
-                imported.append(item)
-            }
+            do {
+                imported.append(try await addPieceResearchAsset(pieceId: pieceId, fromURL: fileURL))
+            } catch let refusal as ProjectStoreError {
+                if case .researchBeingMoved = refusal { throw refusal }
+            } catch {}
         }
         return imported
     }
@@ -1295,17 +1300,24 @@ extension ProjectStore {
         let piece = reordered.remove(at: sourceIdx)
         let clamped = max(0, min(destIndex, reordered.count))
         reordered.insert(piece, at: clamped)
+        try await renumberPieceFolders(inOrder: reordered)
+    }
 
+    /// **The pieces' folders numbered 01, 02, 03… in the order of
+    /// `reordered`, and the manifest's rows put in that order** — a reorder's
+    /// second half, and the whole of Tidy All Filenames in a Collection
+    /// (`tidyFilenames`, #150). A folder takes everything in it, its
+    /// `research/` too. A folder that will not move puts the ones already
+    /// moved back before the error is thrown.
+    func renumberPieceFolders(inOrder reordered: [StructureItem]) async throws {
+        beginStructuralVerb(); defer { endStructuralVerb() }
         // 2. Compute new NN- prefix for each piece in its new position.
         // Build a path rewrite map: oldFolderRel -> newFolderRel.
         var folderRewrites: [(oldRel: String, newRel: String)] = []
         var movingPieceIds: [String] = []
-        var updatedPieces: [StructureItem] = []
+        var newPaths: [String: String] = [:]
         for (i, p) in reordered.enumerated() {
-            guard let oldPath = p.path else {
-                updatedPieces.append(p)
-                continue
-            }
+            guard let oldPath = p.path else { continue }
             let oldFolderRel = (oldPath as NSString).deletingLastPathComponent
             let oldFolderName = (oldFolderRel as NSString).lastPathComponent
             let slug = FileNaming.withoutNumber(oldFolderName)
@@ -1322,10 +1334,7 @@ extension ProjectStore {
                 folderRewrites.append((oldRel: oldFolderRel, newRel: newFolderRel))
                 movingPieceIds.append(p.id)
             }
-
-            var copy = p
-            copy.path = newPath
-            updatedPieces.append(copy)
+            newPaths[p.id] = newPath
         }
 
         // 3. Move the piece folders on disk through the typed user-content
@@ -1366,16 +1375,22 @@ extension ProjectStore {
         }
         let swapFolders: () async throws -> Void = {
             // Phase A: oldRel -> oldRel + tmpSuffix
-            for swap in swaps { try await move(swap.old, swap.tmp) }
             // Phase B: oldRel + tmpSuffix -> newRel
-            for swap in swaps { try await move(swap.tmp, swap.new) }
+            let steps = swaps.map { (from: $0.old, to: $0.tmp) } + swaps.map { (from: $0.tmp, to: $0.new) }
+            for (done, step) in steps.enumerated() {
+                do { try await move(step.from, step.to) } catch {
+                    for moved in steps.prefix(done).reversed() { try? await move(moved.to, moved.from) }
+                    throw error
+                }
+            }
         }
         // From just before the typed mover until the in-memory manifest names
         // where they now are — across BOTH phases of the swap — a save of a
         // note under any renumbered piece's research folder by anyone but
         // this verb is turned away rather than written afresh at the old path
         // (#145, #142 T2's span). The manifest's save is outside it.
-        try await withResearchItemsInFlight(researchIds(underPieces: movingPieceIds)) {
+        try await withResearchItemsInFlight(
+            researchIds(underPieces: movingPieceIds), pieces: movingPieceIds) {
             if let ds = documentStore {
                 try await ds.relocateUserContent(
                     affectedPaths: affectedPiecePaths, perform: swapFolders)
@@ -1386,10 +1401,19 @@ extension ProjectStore {
             // 4. Rewrite per-piece research item paths, at any depth.
             manifest.research = Self.researchAfterPieceFoldersMoved(
                 manifest.research, folderRewrites)
+            // The live rows, never the copy from before the wait: a piece
+            // added meanwhile stays, after the rest.
+            let place = Dictionary(reordered.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
+            manifest.structure = manifest.structure.enumerated()
+                .sorted { (place[$0.element.id] ?? .max, $0.offset) < (place[$1.element.id] ?? .max, $1.offset) }
+                .map { _, piece in
+                    var piece = piece
+                    if let path = newPaths[piece.id] { piece.path = path }
+                    return piece
+                }
         }
 
         // 5. Commit
-        manifest.structure = updatedPieces
         manifest.modified = Date()
         try await saveManifest()
     }
@@ -1491,7 +1515,7 @@ extension ProjectStore {
         // the new research folder, a note save under this piece by anyone but
         // this verb is turned away rather than written afresh at the old path
         // (#145, #142 T2's span). The manifest's save is outside it.
-        try await withResearchItemsInFlight(researchIds(underPieces: [pieceId])) {
+        try await withResearchItemsInFlight(researchIds(underPieces: [pieceId]), pieces: [pieceId]) {
             if let ds = documentStore {
                 try await ds.relocateUserContent(
                     affectedPaths: [oldPath], perform: renameFolderAndDoc)
@@ -1502,11 +1526,14 @@ extension ProjectStore {
             // 3. Rewrite per-piece research item paths, at any depth.
             manifest.research = Self.researchAfterPieceFoldersMoved(
                 manifest.research, [(oldRel: oldFolderRel, newRel: newFolderRel)])
-        }
 
-        // 4. Update manifest entry: title + path.
-        manifest.structure[pieceIdx].title = resolvedTitle
-        manifest.structure[pieceIdx].path = newPiecePath
+            // 4. Update manifest entry: title + path. By id: the rows may have
+            // moved while the mover waited.
+            mutateItem(id: pieceId) {
+                $0.title = resolvedTitle
+                $0.path = newPiecePath
+            }
+        }
 
         manifest.modified = Date()
         try await saveManifest()

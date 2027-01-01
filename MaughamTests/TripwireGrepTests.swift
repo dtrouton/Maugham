@@ -673,7 +673,7 @@ final class TripwireGrepTests: XCTestCase {
     /// `withResearchItemsInFlight(` fails. #145 found the piece reorder and
     /// rename moving `pieces/…/research/` outside the span.
     static let userContentMoverCallers: [String: MoverSpan] = [
-        "ProjectStore+CollectionPieces.swift: movePiece": .entersSpan,
+        "ProjectStore+CollectionPieces.swift: renumberPieceFolders": .entersSpan,
         "ProjectStore+CollectionPieces.swift: renamePiece": .entersSpan,
         "ProjectStore+Research.swift: updateResearchItem": .entersSpan,
         "ProjectStore+Structure.swift: renameStructureItem": .holdsNoResearch(
@@ -686,8 +686,8 @@ final class TripwireGrepTests: XCTestCase {
             "renumbers manuscript files and group folders under one structure parent; a Collection's "
             + "pieces reorder through movePiece, and a piece's .md would move alone, never its folder"),
         "ProjectStore+Structure.swift: tidyFilenames": .holdsNoResearch(
-            "renumbers manuscript files and group folders under one structure parent; a piece's .md "
-            + "would move alone, never its folder, so no research root is under it"),
+            "renumbers manuscript files and group folders under one structure parent; a Collection's "
+            + "pieces go through renumberPieceFolders, so no research root is under it"),
     ]
 
     /// The functions under `dir` calling `relocateUserContent(` or
@@ -696,6 +696,12 @@ final class TripwireGrepTests: XCTestCase {
     /// literals and line comments removed; a call is credited to the
     /// innermost function around it.
     static func userContentMoverCallerScan(in dir: URL) throws -> [String: Bool] {
+        try callerScan(in: dir, calling: ["relocateUserContent(", "relocate(plan:"], with: "withResearchItemsInFlight(")
+    }
+
+    /// Every function under `dir` whose code holds one of `calls`, with
+    /// whether its body also holds `needed`.
+    static func callerScan(in dir: URL, calling calls: [String], with needed: String) throws -> [String: Bool] {
         func code(_ line: String) -> String {
             line.replacingOccurrences(of: #""[^"]*""#, with: "\"\"", options: .regularExpression)
                 .components(separatedBy: "//").first ?? ""
@@ -721,12 +727,10 @@ final class TripwireGrepTests: XCTestCase {
                 functions.append((String(line[range]), i, min(j, lines.count - 1)))
             }
             for (i, line) in lines.enumerated()
-            where (line.contains("relocateUserContent(") || line.contains("relocate(plan:"))
-                && !line.contains("func ") {
+            where calls.contains(where: line.contains) && !line.contains("func ") {
                 guard let owner = functions.filter({ $0.start < i && i <= $0.end }).max(by: { $0.start < $1.start })
                 else { found["\(name): <top level>"] = false; continue }
-                let enters = lines[owner.start...owner.end].contains { $0.contains("withResearchItemsInFlight(") }
-                found["\(name): \(owner.name)"] = enters
+                found["\(name): \(owner.name)"] = lines[owner.start...owner.end].contains { $0.contains(needed) }
             }
         }
         return found
@@ -780,6 +784,78 @@ final class TripwireGrepTests: XCTestCase {
             "ProjectStore+Planted.swift: innerPlanted": false,
             "ProjectStore+Planted.swift: planPlanted": false,
         ])
+    }
+
+    // MARK: - Every way into Research asks whether the folder is held (#150)
+
+    /// What puts a row into the Research tree.
+    static let researchAdders = ["appendResearchItem(", "replaceResearchChildren(", "manifest.research.append(",
+                                 "manifest.research.insert(", "manifest.research +="]
+
+    /// **Every production function in `Maugham/Stores` that puts a row into
+    /// Research**, keyed as `userContentMoverCallers`: nil where it asks
+    /// `refuseAddingToAHeldFolder(`, else why nothing new lands through it. A
+    /// new way in is unlisted and fails: a note made in a folder a move holds
+    /// was written at the folder's old path, and its row dropped.
+    static let researchAdderFunctions: [String: String?] = [
+        "ProjectStore+Research.swift: addResearchItemUnchecked": nil,
+        "ProjectStore+Research.swift: makeResearchGroup": nil,
+        "ProjectStore+Research.swift: addResearchAsset": nil,
+        "ProjectStore+Research.swift: addResearchLink": nil,
+        "ProjectStore+Research.swift: addResearchTextNote": nil,
+        "ProjectStore+Research.swift: writeBlankResearchTable": nil,
+        "ProjectStore+Research.swift: duplicateResearchItem": nil,
+        "ProjectStore+CollectionPieces.swift: addPieceResearchNote": nil,
+        "ProjectStore+CollectionPieces.swift: addPieceResearchAsset": nil,
+        "ProjectStore+CollectionPieces.swift: addPieceResearchLink": nil,
+        "ProjectStore+ResearchMove.swift: moveResearchItems": nil,
+        "ProjectStore+Trash.swift: restoreResearchItem": nil,
+        "ProjectStore+Trash.swift: restorePriorVersion": nil,
+        "ProjectStore+Research.swift: appendResearchItem": "the insertion the others make, after they ask",
+        "ProjectStore+Research.swift: moveResearchItem": "a reorder among the same siblings; no file moves",
+    ]
+
+    func test_everythingThatAddsToResearchAsksWhetherTheFolderIsHeld() throws {
+        let found = try Self.callerScan(in: sourceDir.appendingPathComponent("Stores"),
+                                        calling: Self.researchAdders, with: "refuseAddingToAHeldFolder(")
+        XCTAssertEqual(Set(found.keys), Set(Self.researchAdderFunctions.keys),
+            "The functions that put a row into Research changed. A new one calls `refuseAddingToAHeldFolder(` "
+            + "before it makes any file and is listed in `researchAdderFunctions` with nil, or says why nothing "
+            + "new lands through it. Found: \(found.keys.sorted())")
+        XCTAssertEqual(Self.researchAdderFunctions.filter { $0.value == nil && found[$0.key] == false }.keys.sorted(), [],
+            "These add to Research and never ask `refuseAddingToAHeldFolder(`")
+        // And nowhere else in the app: the tree's rows are the store's to write.
+        for folder in ["Canvas", "Compiler", "Editor", "Import", "MCP", "Publish", "Views"] {
+            let dir = sourceDir.appendingPathComponent(folder)
+            var folders = [dir]
+            for case let url as URL in FileManager.default.enumerator(at: dir, includingPropertiesForKeys: nil)!
+            where url.hasDirectoryPath { folders.append(url) }
+            for folder in folders {
+                XCTAssertEqual(try Self.callerScan(in: folder, calling: Self.researchAdders, with: "").keys.sorted(), [],
+                               folder.path)
+            }
+        }
+    }
+
+    /// The control: a planted way in that never asks, and one that does.
+    func test_theResearchAdderCensusSeesAPlantedOffender() throws {
+        let dir = TestTemp.root.appendingPathComponent("adder-census-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try """
+        extension ProjectStore {
+            func addPlanted() async throws {
+                // refuseAddingToAHeldFolder( only named
+                manifest.research.append(item)
+            }
+            func addAsking() async throws {
+                try refuseAddingToAHeldFolder(parentId: parentId)
+                appendResearchItem(item, to: parentId)
+            }
+        }
+        """.write(to: dir.appendingPathComponent("ProjectStore+Planted.swift"), atomically: true, encoding: .utf8)
+        XCTAssertEqual(
+            try Self.callerScan(in: dir, calling: Self.researchAdders, with: "refuseAddingToAHeldFolder("),
+            ["ProjectStore+Planted.swift: addPlanted": false, "ProjectStore+Planted.swift: addAsking": true])
     }
 
     // MARK: - No `.skipsHiddenFiles` in a production scan

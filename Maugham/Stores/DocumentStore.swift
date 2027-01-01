@@ -142,9 +142,9 @@ public final class DocumentStore {
     /// no verb in flight.
     @ObservationIgnored private var settleWaiters: [CheckedContinuation<Void, Never>] = []
 
-    /// Test seam: runs inside `relocate(plan:)` after the affected Documents
-    /// are closed and before any file moves — the wait a structural verb holds
-    /// its copy of the structure across. Nil in production.
+    /// Test seam: runs inside `relocate(plan:)` and `relocateUserContent` after
+    /// the affected Documents are closed and before any file moves — the wait a
+    /// structural verb holds its copy of the structure across. Nil in production.
     @ObservationIgnored internal var relocateWillMove: (@MainActor () async -> Void)?
 
     /// Test seam: runs at the top of `writeManifest`, inside the caller's
@@ -2070,6 +2070,7 @@ public final class DocumentStore {
         perform: () async throws -> Void
     ) async throws {
         await closeFlushAndUnregister(affectedPaths: affectedPaths)
+        await relocateWillMove?()
         try await perform()
     }
 
