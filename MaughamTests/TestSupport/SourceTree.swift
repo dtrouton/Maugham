@@ -105,7 +105,7 @@ enum SourceTree {
 
     static func read(_ relative: String, base: URL) throws -> String {
         let url = base.appendingPathComponent(relative)
-        guard let text = try? String(contentsOf: url, encoding: .utf8) else {
+        guard let text = try? SourceTreeCache.text(url) else {
             throw LookupError(description:
                 "SourceTree: no readable file at '\(relative)' (under \(base.path)).")
         }
@@ -114,6 +114,8 @@ enum SourceTree {
 
     static func swiftFiles(under root: String, base: URL) throws -> [String] {
         let dir = base.appendingPathComponent(root, isDirectory: true)
+        let key = memoKey(base: dir, "swiftFiles", root)
+        if let key, let known = lookupMemo.withLock({ $0[key] }) { return known }
         guard isDirectory(dir),
               let walk = FileManager.default.enumerator(atPath: dir.path) else {
             throw LookupError(description:
@@ -128,7 +130,9 @@ enum SourceTree {
             }
             if name.hasSuffix(".swift") { files.append("\(root)/\(next)") }
         }
-        return files.sorted()
+        let sorted = files.sorted()
+        if let key { lookupMemo.withLock { $0[key] = sorted } }
+        return sorted
     }
 
     static func filesDeclaring(_ typeName: String, under roots: [String], base: URL) throws -> [String] {
@@ -175,7 +179,7 @@ enum SourceTree {
                 let text = try read(file, base: base)
                 // Masking only blanks characters, so a file whose raw text never
                 // names the type cannot declare it; skipping it spares the mask.
-                guard text.contains(typeName) else { continue }
+                guard SourceTreeCache.Search(text).contains(typeName) else { continue }
                 let maskedBytes = try checkedMask(text, path: file)
                 let masked = String(decoding: maskedBytes, as: UTF8.self)
                 guard masked.contains(typeName) else { continue }   // named only in comments
@@ -195,7 +199,7 @@ enum SourceTree {
     ) throws -> [String: [ClosedRange<Int>]] {
         let regex = try declarationPattern(for: typeName)
         var found: [String: [ClosedRange<Int>]] = [:]
-        for file in sources where file.text.contains(typeName) {
+        for file in sources where SourceTreeCache.Search(file.text).contains(typeName) {
             let masked = String(decoding: file.masked, as: UTF8.self)
             guard masked.contains(typeName) else { continue }   // named only in comments
             let ranges = declarationRanges(matching: regex, masked: masked, bytes: file.masked)
@@ -252,7 +256,7 @@ enum SourceTree {
         var candidates: [(path: String, text: String, masked: [UInt8])] = []
         for file in try swiftFiles(under: root, base: base) {
             let raw = try read(file, base: base)
-            guard raw.contains(needleText) else { continue }   // necessary, and cheap
+            guard SourceTreeCache.Search(raw).contains(needleText) else { continue }   // necessary, and cheap
             candidates.append((file, raw, try checkedMask(raw, path: file)))
         }
         let body = try declarationBody(containing: needleText, in: candidates, root: root)
@@ -429,7 +433,7 @@ enum SourceTree {
     /// non-code. A census reading a file through that mask would pass over
     /// whatever was hidden; this says so instead.
     static func checkedMask(_ text: String, path: String) throws -> [UInt8] {
-        let scan = maskScan(text)
+        let scan = SourceTreeCache.derived("SourceTree.maskScan", of: text, maskScan)
         guard !scan.endsInside else {
             throw LookupError(description:
                 "SourceTree: '\(path)' ends inside a string or a comment — the masker "

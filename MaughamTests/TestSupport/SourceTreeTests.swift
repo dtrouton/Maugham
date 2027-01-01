@@ -21,6 +21,38 @@ final class SourceTreeTests: XCTestCase {
         try text.write(to: url, atomically: true, encoding: .utf8)
     }
 
+    func test_fileSearchAgreesWithStringContains() {
+        let texts = ["", "a.b()", "longName\nshort", "é", "e\u{301}", "\u{212A}ey", "🔎", "a\0b"]
+        for text in texts {
+            let search = SourceTreeCache.Search(text)
+            for pattern in texts + ["e", "Key", "b", ".b(", "Name\ns", "missing"] {
+                XCTAssertEqual(search.contains(pattern), text.contains(pattern),
+                               "searching \(text.debugDescription) for \(pattern.debugDescription)")
+            }
+        }
+    }
+
+    func test_cachedMasksKeepTheOriginalByteOffsets() throws {
+        let first = "// é\nstruct A {}"
+        let second = "// e\u{301}\nstruct A {}"
+        XCTAssertEqual(first, second)
+        XCTAssertNotEqual(first.utf8.count, second.utf8.count)
+        for text in [first, second, first] {
+            XCTAssertEqual(try SourceTree.checkedMask(text, path: "A.swift"), SourceTree.mask(text))
+        }
+    }
+
+    func test_repeatedScansSeeRewrittenAndAddedFixtureFiles() throws {
+        try plant("App/A.swift", "struct A {}")
+        XCTAssertEqual(try SourceTree.filesDeclaring("A", under: ["App"], base: base), ["App/A.swift"])
+        try plant("App/A.swift", "// struct A {}")
+        XCTAssertThrowsError(try SourceTree.filesDeclaring("A", under: ["App"], base: base))
+        try plant("App/B.swift", "struct A {}")
+        XCTAssertEqual(try SourceTree.filesDeclaring("A", under: ["App"], base: base), ["App/B.swift"])
+        try plant("App/A.swift", "/* struct A {}")
+        XCTAssertThrowsError(try SourceTree.filesDeclaring("A", under: ["App"], base: base))
+    }
+
     // (a)
     func test_filesDeclaringFindsTheTypeAndItsExtensionButNotALongerName() throws {
         try plant("App/Views/ProjectWindow.swift", """

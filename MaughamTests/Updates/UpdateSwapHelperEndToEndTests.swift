@@ -164,11 +164,18 @@ final class UpdateSwapHelperEndToEndTests: XCTestCase {
     /// How long one helper run may take before the harness stops it.
     private static let helperAllowance: TimeInterval = 10
 
-    /// Polls until `p` exits or `seconds` pass. Never blocks longer.
+    /// Poll until the process exits or the monotonic deadline passes.
     private static func waitBounded(_ p: Process, seconds: TimeInterval) -> Bool {
-        let deadline = ContinuousClock.now.advanced(by: .seconds(seconds))
-        while p.isRunning && ContinuousClock.now < deadline { Thread.sleep(forTimeInterval: 0.05) }
-        return !p.isRunning
+        pollForExit(seconds: seconds, isRunning: { p.isRunning },
+                    now: { .now }, sleep: { Thread.sleep(forTimeInterval: $0) })
+    }
+
+    private static func pollForExit(seconds: TimeInterval, isRunning: () -> Bool,
+                                    now: () -> ContinuousClock.Instant,
+                                    sleep: (TimeInterval) -> Void) -> Bool {
+        let deadline = now().advanced(by: .seconds(seconds))
+        while isRunning() && now() < deadline { sleep(0.05) }
+        return !isRunning()
     }
 
     /// Every process as `(pid, ppid, line)` from one bounded `ps` run. The
@@ -607,6 +614,23 @@ final class UpdateSwapHelperEndToEndTests: XCTestCase {
     }
 
     // MARK: - The harness itself
+
+    /// Even a process that survives the kill must stop being polled.
+    /// Advance a clock by each requested sleep, with a finite process
+    /// lifetime so a broken deadline fails this test without hanging it.
+    func test_pollingStopsAtEachDeadlineWhileTheProcessIsStillRunning() {
+        for seconds in [1.0, 5.0] {
+            let start = ContinuousClock.now
+            var time = start
+            var polls = 0
+            let exited = Self.pollForExit(seconds: seconds, isRunning: {
+                polls += 1
+                return polls < 200
+            }, now: { time }, sleep: { time = time.advanced(by: .seconds($0)) })
+            XCTAssertFalse(exited)
+            XCTAssertEqual(start.duration(to: time), .seconds(seconds))
+        }
+    }
 
     /// Check both actual waits independently. The time spent taking two
     /// process snapshots or descheduled by a busy runner belongs to neither.

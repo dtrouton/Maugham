@@ -16,7 +16,6 @@ final class TripwireGrepTests: XCTestCase {
         excludeLine: ((String) -> Bool)? = nil,
         extraOffender: ((String) -> Bool)? = nil
     ) throws -> [String] {
-        let fm = FileManager.default
         guard let walker = SourceTreeCache.enumerator(at: dir) else {
             return []
         }
@@ -26,16 +25,15 @@ final class TripwireGrepTests: XCTestCase {
             let text = try SourceTreeCache.text(url)
             // A file naming no pattern has no offending line (only an
             // `extraOffender` can flag a line without one), so skip splitting it.
-            if extraOffender == nil, !patterns.contains(where: { text.contains($0) }) { continue }
+            if extraOffender == nil, !patterns.contains(where: SourceTreeCache.Search(text).contains) { continue }
             for (i, line) in text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
                 let lineStr = String(line)
+                let matched = patterns.contains { lineStr.contains($0) }
+                guard matched || extraOffender != nil else { continue }
                 if let exclude = excludeLine, exclude(lineStr) { continue }
-                let record = { offenders.append("\(url.lastPathComponent):\(i + 1): \(lineStr.trimmingCharacters(in: .whitespaces))") }
-                var recorded = false
-                for pat in patterns where lineStr.contains(pat) {
-                    record(); recorded = true; break
+                if matched || extraOffender?(lineStr) == true {
+                    offenders.append("\(url.lastPathComponent):\(i + 1): \(lineStr.trimmingCharacters(in: .whitespaces))")
                 }
-                if !recorded, let extra = extraOffender, extra(lineStr) { record() }
             }
         }
         return offenders
@@ -57,7 +55,6 @@ final class TripwireGrepTests: XCTestCase {
         patterns: [String],
         excludeLine: ((String) -> Bool)? = nil
     ) throws -> [String] {
-        let fm = FileManager.default
         var offenders: [String] = []
         var seen: Set<String> = []
         guard let walker = SourceTreeCache.enumerator(at: dir) else {
@@ -67,7 +64,7 @@ final class TripwireGrepTests: XCTestCase {
             guard files.contains(url.lastPathComponent) else { continue }
             seen.insert(url.lastPathComponent)
             let text = try SourceTreeCache.text(url)
-            if !patterns.contains(where: { text.contains($0) }) { continue }
+            if !patterns.contains(where: SourceTreeCache.Search(text).contains) { continue }
             for (i, line) in text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
                 let lineStr = String(line)
                 if let exclude = excludeLine, exclude(lineStr) { continue }
@@ -2660,7 +2657,6 @@ final class TripwireGrepTests: XCTestCase {
     /// Every `File.swift test_name` under `dir` whose body presses and then
     /// waits. Pure over the text, so the self-check can plant offenders.
     static func pressThenWaitTests(under dir: URL) throws -> [String] {
-        let fm = FileManager.default
         guard let walker = SourceTreeCache.enumerator(at: dir) else {
             return []
         }
@@ -2668,6 +2664,10 @@ final class TripwireGrepTests: XCTestCase {
         for case let url as URL in walker
         where url.pathExtension == "swift" && !url.path.contains("/TestSupport/") {
             let text = try SourceTreeCache.text(url)
+            // Both helper closures are local to this file. Neither can
+            // manufacture a press without a direct call somewhere in it.
+            let search = SourceTreeCache.Search(text)
+            guard search.contains(pressCall) || search.contains(accessibilityPress) else { continue }
             var name: String?
             var pressed = false
             var waited = false
@@ -2806,13 +2806,16 @@ final class TripwireGrepTests: XCTestCase {
         "wait(for:", "RunLoop.", "Task.sleep",
     ]
 
+    private static let pressCall = "press("
+    private static let accessibilityPress = "accessibilityPerformPress\")"
+
     private static func isPressCall(_ trimmed: String) -> Bool {
-        if trimmed.contains("accessibilityPerformPress\")") { return true }
+        if trimmed.contains(accessibilityPress) { return true }
         var s = Substring(trimmed)
         for prefix in ["_ = ", "try ", "await "] where s.hasPrefix(prefix) { s = s.dropFirst(prefix.count) }
         // `try await press(` and `_ = try press(` both reduce to `press(`.
         for prefix in ["try ", "await "] where s.hasPrefix(prefix) { s = s.dropFirst(prefix.count) }
-        return s.hasPrefix("press(")
+        return s.hasPrefix(pressCall)
     }
 
     private static func isWaitCall(_ trimmed: String) -> Bool {
@@ -13450,22 +13453,24 @@ final class TripwireGrepTests: XCTestCase {
         // Only a spelling the file names anywhere can be on one of its lines,
         // so the per-line scan asks for those alone (and a file naming none
         // skips the line split).
+        let search = SourceTreeCache.Search(text)
         let plain = manuscriptWriterPatterns.filter {
-            !figureMutatorSpellings.contains($0) && $0 != figureOpMintSpelling && text.contains($0)
+            !figureMutatorSpellings.contains($0) && $0 != figureOpMintSpelling && search.contains($0)
         }
         if !plain.isEmpty {
             for (i, line) in text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
                 let lineStr = String(line)
-                if manuscriptWriterExcludeLine(lineStr) { continue }
                 var spellings: [String: Int] = [:]
                 for spelling in plain where lineStr.contains(spelling) { spellings[spelling, default: 0] += 1 }
-                if !spellings.isEmpty { out.append((SourceTree.Hit(file: file, line: i + 1), spellings)) }
+                if !spellings.isEmpty, !manuscriptWriterExcludeLine(lineStr) {
+                    out.append((SourceTree.Hit(file: file, line: i + 1), spellings))
+                }
             }
         }
         // The figure scanners lex the file once, and only a file that could
         // hold a figure writer at all.
-        let mutators = figureMutatorSpellings.sorted().filter { text.contains($0) }
-        let mayMint = text.contains("figure:")
+        let mutators = figureMutatorSpellings.sorted().filter(search.contains)
+        let mayMint = search.contains("figure:")
         guard !mutators.isEmpty || mayMint else { return out }
         let blanked = blankedCharacters(text)
         for spelling in mutators {

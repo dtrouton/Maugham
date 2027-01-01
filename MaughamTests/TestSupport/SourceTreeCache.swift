@@ -61,11 +61,36 @@ enum SourceTreeCache {
         return text
     }
 
+    /// Rule out absent ASCII spellings before doing a Unicode substring
+    /// search. Canonical decomposition preserves ASCII and also exposes
+    /// equivalents such as the Kelvin sign for K. A byte hit alone proves
+    /// nothing (é decomposes to e plus an accent), so confirm every candidate
+    /// with the same String.contains the census uses on individual lines.
+    struct Search {
+        private let text: String
+        private let decomposed: Data
+
+        init(_ text: String) {
+            self.text = text
+            decomposed = SourceTreeCache.derived("decomposedUTF8", of: text) {
+                Data($0.decomposedStringWithCanonicalMapping.utf8)
+            }
+        }
+
+        func contains(_ pattern: String) -> Bool {
+            if !pattern.isEmpty, pattern.utf8.allSatisfy({ $0 < 128 }),
+               decomposed.range(of: Data(pattern.utf8)) == nil { return false }
+            return text.contains(pattern)
+        }
+    }
+
     // MARK: - Derived forms
 
     private struct DerivedKey: Hashable {
         let name: String
-        let text: String
+        // String equality folds canonical equivalents. A mask has one
+        // entry per original byte, so even those spellings must stay apart.
+        let bytes: Data
     }
 
     private static let derivedForms = OSAllocatedUnfairLock<[DerivedKey: Any]>(initialState: [:])
@@ -78,7 +103,7 @@ enum SourceTreeCache {
     /// same text every time. `compute` must be a pure function of `text`.
     /// Costly lexers (the comment/string maskers) are the intended callers.
     static func derived<T>(_ name: String, of text: String, _ compute: (String) -> T) -> T {
-        let key = DerivedKey(name: name, text: text)
+        let key = DerivedKey(name: name, bytes: Data(text.utf8))
         if let known = derivedForms.withLock({ $0[key] }) as? T { return known }
         let value = compute(text)
         derivedForms.withLock { $0[key] = value }
