@@ -277,7 +277,7 @@ final class ResearchCreateMidMoveTests: XCTestCase {
 
     /// A reorder holds every piece it renumbers, and Tidy does as a reorder.
     func test_thePiecesFirstNote_whileThePiecesAreRenumbered_isRefused() async throws {
-        for tidies in [false] {
+        for tidies in [false, true] {
             let (alpha, beta, gamma) = try await pieces()
             let loose = try await store.addResearchTextNote(parentId: nil, title: "Loose")
             if tidies { try await store.deleteStructureItem(id: alpha.id) }
@@ -361,5 +361,19 @@ final class ResearchCreateMidMoveTests: XCTestCase {
         for path in store.manifest.structure.compactMap(\.path) {
             XCTAssertTrue(FileManager.default.fileExists(atPath: url.appendingPathComponent(path).path), path)
         }
+    }
+
+    func test_aChapterAddedWhileTheFilesAreTidied_isKept() async throws {
+        try await open(collection: false)
+        let two = try await store.addStructureItem(parentId: nil, title: "Two", kind: .document(.markdown))
+        let three = try await store.addStructureItem(parentId: nil, title: "Three", kind: .document(.markdown))
+        try await store.deleteStructureItem(id: two.id)
+        let held = await hold { [store] in try await store!.tidyAllFilenames() }
+        let four = try await store.addStructureItem(parentId: nil, title: "Four", kind: .document(.markdown))
+        await held.release()
+        XCTAssertNil(held.error)
+        XCTAssertEqual(store.findItem(id: three.id, in: store.manifest.structure)?.path, "manuscript/02-three.md")
+        let kept = try XCTUnwrap(store.findItem(id: four.id, in: store.manifest.structure)?.path)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: url.appendingPathComponent(kept).path), kept)
     }
 }

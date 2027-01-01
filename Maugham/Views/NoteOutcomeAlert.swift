@@ -20,3 +20,22 @@ struct NoteOutcomeAlert: ViewModifier {
         }
     }
 }
+
+/// Tidy All Filenames' one-line outcome alert, beside `NoteOutcomeAlert` and a
+/// modifier for the same reason.
+@MainActor
+struct TidyOutcomeAlert: ViewModifier {
+    @Binding var outcome: String?
+
+    func body(content: Content) -> some View {
+        content.alert(
+            "Tidy All Filenames",
+            isPresented: Binding(get: { outcome != nil },
+                                 set: { if !$0 { outcome = nil } })
+        ) {
+            Button("OK", role: .cancel) { outcome = nil }
+        } message: {
+            Text(outcome ?? "")
+        }
+    }
+}
