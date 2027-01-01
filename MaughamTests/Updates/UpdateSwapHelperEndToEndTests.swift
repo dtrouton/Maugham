@@ -147,13 +147,12 @@ final class UpdateSwapHelperEndToEndTests: XCTestCase {
     /// tree is SIGKILLed: a bash that ignores or traps SIGTERM keeps waiting
     /// on its foreground child, so a `terminate()` followed by an unbounded
     /// wait hangs as long as the child does. Every wait here is bounded.
-    private func runBounded(_ p: Process, allowance: TimeInterval) -> Int32 {
-        let deadline = Date().addingTimeInterval(allowance)
-        while p.isRunning && Date() < deadline { Thread.sleep(forTimeInterval: 0.05) }
-        if p.isRunning {
+    private func runBounded(_ p: Process, allowance: TimeInterval,
+                            wait: (Process, TimeInterval) -> Bool = waitBounded) -> Int32 {
+        if !wait(p, allowance) {
             let tree = Self.processTree(under: p.processIdentifier)
             Self.killTree(under: p.processIdentifier)
-            let exited = Self.waitBounded(p, seconds: 5)
+            let exited = wait(p, 5)
             XCTFail("the helper did not finish within \(Int(allowance)) s "
                     + "(was the exited pid reused?)\(exited ? "" : "; it survived SIGKILL for 5 s")"
                     + "\nprocess tree at the timeout:\n\(tree)")
@@ -167,8 +166,8 @@ final class UpdateSwapHelperEndToEndTests: XCTestCase {
 
     /// Polls until `p` exits or `seconds` pass. Never blocks longer.
     private static func waitBounded(_ p: Process, seconds: TimeInterval) -> Bool {
-        let deadline = Date().addingTimeInterval(seconds)
-        while p.isRunning && Date() < deadline { Thread.sleep(forTimeInterval: 0.05) }
+        let deadline = ContinuousClock.now.advanced(by: .seconds(seconds))
+        while p.isRunning && ContinuousClock.now < deadline { Thread.sleep(forTimeInterval: 0.05) }
         return !p.isRunning
     }
 
@@ -609,6 +608,23 @@ final class UpdateSwapHelperEndToEndTests: XCTestCase {
 
     // MARK: - The harness itself
 
+    /// Check both actual waits independently. The time spent taking two
+    /// process snapshots or descheduled by a busy runner belongs to neither.
+    /// A missing timeout, an unbounded replacement or a surviving process
+    /// must all fail, even if the expected diagnostic was emitted.
+    private func expectTimeout(_ p: Process, options: XCTExpectedFailure.Options,
+                               file: StaticString = #filePath, line: UInt = #line) {
+        var waits: [TimeInterval] = []
+        XCTExpectFailure("the stuck process must be reported", options: options) {
+            _ = runBounded(p, allowance: 1) { process, seconds in
+                waits.append(seconds)
+                return Self.waitBounded(process, seconds: seconds)
+            }
+        }
+        XCTAssertEqual(waits, [1, 5], "allowance and bounded wait after kill", file: file, line: line)
+        XCTAssertFalse(p.isRunning, "the helper itself was killed", file: file, line: line)
+    }
+
     /// A helper that ignores SIGTERM while it waits on a child that never
     /// finishes is stopped within seconds of the allowance: SIGTERM alone
     /// would leave it (and the gate) waiting on the child.
@@ -632,15 +648,10 @@ final class UpdateSwapHelperEndToEndTests: XCTestCase {
             messages.append(issue.compactDescription)
             return issue.compactDescription.contains("did not finish within 1 s")
         }
-        let started = Date()
-        XCTExpectFailure("the stuck helper must be reported", options: options) {
-            _ = runBounded(p, allowance: 1)
-        }
-        XCTAssertLessThan(Date().timeIntervalSince(started), 12, "bounded: no unbounded wait after the kill")
+        expectTimeout(p, options: options)
         XCTAssertEqual(messages.count, 1, "\(messages)")
         // A tree LINE that is the stuck process itself, not an argv quoting it.
         XCTAssertTrue(Self.namesProcess("/bin/sleep 7\(marker)", in: messages.first), messages.first ?? "")
-        XCTAssertFalse(p.isRunning, "the helper itself was killed")
         XCTAssertFalse(processStillListed("/bin/sleep 7\(marker)"), "its child was killed too")
     }
 
@@ -686,11 +697,7 @@ final class UpdateSwapHelperEndToEndTests: XCTestCase {
             Self.killTree(under: p.processIdentifier)
             return XCTFail("the helper never reached the stuck codesign stub")
         }
-        let started = Date()
-        XCTExpectFailure("the stuck stub must be reported", options: options) {
-            _ = runBounded(p, allowance: 1)
-        }
-        XCTAssertLessThan(Date().timeIntervalSince(started), 12, "bounded: no unbounded wait after the kill")
+        expectTimeout(p, options: options)
         XCTAssertEqual(messages.count, 1, "\(messages)")
         // A tree LINE that is the stuck process itself, not an argv quoting it.
         XCTAssertTrue(Self.namesProcess("/bin/sleep 6\(marker)", in: messages.first), messages.first ?? "")
