@@ -331,6 +331,30 @@ final class ImportLandingTests: XCTestCase {
         XCTAssertEqual(sessions.openCount, 0)
     }
 
+    /// Made a reviewer on another Mac halfway: one sentence, not a failure each
+    /// (#175 I7).
+    func test_aProjectThatRefusesHalfwayKeepsWhatLandedAndStopsTheRest() async throws {
+        let one = try await made(.kind(.collection), "Harbour"), two = try await made(.kind(.novel), "Quay")
+        var plan = try plan([("One.txt", "One."), ("Two.txt", "Two."), ("Three.txt", "Three."), ("Four.txt", "Four.")], into: one)
+        plan.setDestination(.research, for: [plan.rows[2].id])
+        plan.send(plan.rows[3].id, to: two)
+        var admitted = true
+        var doors = doors
+        doors.admits = { $0.manifest.title == "Quay" || admitted }
+        let report = await land(plan, doors: doors) { if $0.title == "One" { admitted = false } }
+        XCTAssertEqual(report.rows.map(\.isMade), [true, false, false, true])
+        XCTAssertEqual(report.rows[1...2].map(\.outcome), [.notMade, .notMade])
+        XCTAssertEqual(report.refusal, "The rest was not imported into “Harbour”. \(StartAPieceDoor.refusal)")
+        XCTAssertEqual(try pieces(url(one)).map(\.title), ["One"])
+        XCTAssertTrue(report.leavesSomething)
+        XCTAssertTrue(ImportSummary(report, plan, ImportShown(plan, ImportDuplicates(), .init())).headline.hasSuffix(" 2 texts are still to come, because the import was stopped."))
+
+        admitted = true
+        let again = await land(plan, after: report, doors: doors)
+        XCTAssertNil(again.refusal)
+        XCTAssertEqual(again.rows.map(\.isMade), [true, true, true, true])
+    }
+
     func test_aPlanThatCannotBeImportedIsRefusedHereToo() async throws {
         var plan = try plan([("One.txt", "One.")])
         plan.setName("..")

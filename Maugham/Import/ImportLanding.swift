@@ -62,7 +62,7 @@ enum ImportLanding {
 
         /// The plan's, in its order.
         var rows: [Row] = []
-        /// Why nothing was written at all.
+        /// Why nothing was written at all, or why the rest was not.
         var refusal: String?
         /// The project that was made, which stands also when the import was
         /// cancelled after its first piece.
@@ -278,6 +278,11 @@ private final class Landing {
         for (id, lease) in leases {
             await tryOriginalsAgain(in: lease.session)
             for row in going where project(of: row) == id && !isCancelled() {
+                // Asked again: what this Mac may write can change on another meanwhile.
+                if row.destination == .manuscript, await !doors.admits(lease.session.projectStore) {
+                    stopped(lease.session.projectStore, before: row)
+                    break
+                }
                 _ = await land(row, in: lease.session, as: nil)
             }
             tellWhatHasGone(from: lease.session)
@@ -297,6 +302,14 @@ private final class Landing {
     private func refused(_ reason: String) -> Report {
         report.refusal = reason
         return report
+    }
+
+    /// `row` and the rest for `store`'s project are left as not made; what landed
+    /// there stays, and the summary counts it.
+    private func stopped(_ store: ProjectStore, before row: Row) {
+        let hasSome = report.rows.contains { $0.isMade && $0.project == ProjectSessionRegistry.key(for: store.url) }
+        let said = "\(hasSome ? "The rest was not" : "Nothing was") imported into “\(store.manifest.title)”. \(StartAPieceDoor.refusal)"
+        report.refusal = [report.refusal, said].compactMap { $0 }.joined(separator: " ")
     }
 
     private func borrow(_ url: URL) async throws -> ProjectSessionRegistry.Lease {
