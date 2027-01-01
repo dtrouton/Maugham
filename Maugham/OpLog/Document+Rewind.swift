@@ -31,10 +31,17 @@ extension Document {
     /// task-rewind window. This parameter threads onto the restore op ONLY (the
     /// `applyRestore` call and the task-marker fallback); the orphan sweep and
     /// the stranded-accept resolution keep their fixed `.rewind` semantics.
+    ///
+    /// `afterTheLastWait`, the caller's own question, runs in the turn that
+    /// derives and writes the restore: the flush below has waited for a merge
+    /// in flight (or given up on one, `mergeWaitBound`), and nothing suspends
+    /// from it to the restore line. A caller that must find the page as it
+    /// left it asks there and throws, and nothing is written (#177 U1).
     public func restoreToOp(
         opId requestedOpId: String,
         synthesisSource: SynthesisSource = .rewind,
-        answeredByTheUndo: Set<String> = []
+        answeredByTheUndo: Set<String> = [],
+        afterTheLastWait: (@MainActor () throws -> Void)? = nil
     ) async throws -> RewindRestoreResult {
         // Rewind REWRITES the manuscript and stamps a restore op. It owes the
         // caller a result, so it throws rather than returning a fabricated one
@@ -48,6 +55,7 @@ extension Document {
         try requireRestorePermitted()
         // 1. Flush any pending burst so the rewind boundary is clean.
         try await flushBurstNow()
+        try afterTheLastWait?()
 
         // 1b. Resolve the target (RULING-27): a requested moment that is not
         //     in the log restores to the NEAREST SURVIVING MOMENT at-or-before

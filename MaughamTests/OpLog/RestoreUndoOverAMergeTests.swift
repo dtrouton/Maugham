@@ -90,6 +90,182 @@ final class RestoreUndoOverAMergeTests: XCTestCase {
         XCTAssertEqual(cold, expected.joined(separator: "\n\n"), "and a cold derive agrees")
     }
 
+    // MARK: - ⌘Z pressed while a merge is in flight (#177 U1)
+
+    private typealias Restore = @MainActor (Document, String, UndoManager) async throws -> RewindRestoreResult
+
+    private let historyRestore: Restore = { doc, target, um in
+        try await doc.restoreToOpUndoable(opId: target, undoManager: um)
+    }
+    private let checkpointRevert: Restore = { doc, target, um in
+        try await doc.revertToCheckpointUndoable(pointer: target, checkpointId: "ckpt-1", undoManager: um)
+    }
+
+    /// What a declined ⌘Z of either restore says.
+    private let drifted = "Couldn't undo the restore — the document has changed since. History Rewind can take you back."
+
+    private func notices(during body: () async throws -> Void) async rethrows -> [String] {
+        var seen: [String] = []
+        let token = NotificationCenter.default.addObserver( // adr-0021-ok: a test observing the production post, not a production subscription
+            forName: .maughamDocumentNotice, object: nil, queue: nil
+        ) { note in
+            if let m = note.userInfo?[MaughamEvent.noticeMessageKey] as? String { seen.append(m) }
+        }
+        defer { NotificationCenter.default.removeObserver(token) }
+        try await body()
+        return seen
+    }
+
+    /// A restored on A, with B's lines sent to A's folder and not yet merged.
+    private func restoredOnA_withBsLinesWaiting(
+        _ restore: Restore, _ um: UndoManager
+    ) async throws -> (a: SyncMac, b: SyncMac) {
+        let rig = try await SyncRig.book("Alpha.\n\nBeta.\n\nGamma.", macs: 2, prefix: "restore-undo-merge")
+        self.rig = rig
+        let a = rig.macs[0], b = rig.macs[1]
+        let target = try XCTUnwrap(a.doc.opLogSnapshot.last).opId
+        a.type("Alpha.", "Alpha, typed on A.")
+        try await a.flush()
+        _ = try await restore(a.doc, target, um)
+        XCTAssertEqual(a.page().map(\.text), ["Alpha.", "Beta.", "Gamma."], "premise: restored")
+        _ = a.doc.consumeUndoCoherentApplyFlag()   // the editor's next pass takes the restore in
+        b.type("Gamma.", "Gamma, from B.\n\nDelta, from B.")
+        try await b.flush()
+        try b.send(to: a)
+        return (a, b)
+    }
+
+    func test_undoOfARestorePressedWhileAMergeIsInFlightKeepsTheMergedWords() async throws {
+        try await pressUndoDuringAMerge(historyRestore)
+    }
+
+    func test_undoOfACheckpointRevertPressedWhileAMergeIsInFlightKeepsTheMergedWords() async throws {
+        try await pressUndoDuringAMerge(checkpointRevert)
+    }
+
+    /// ⌘Z waits for the merge, and only then asks whether the page is still
+    /// the one the restore left: it is not, so nothing is written and the
+    /// writer is told.
+    private func pressUndoDuringAMerge(_ restore: Restore) async throws {
+        let um = UndoManager()
+        let (a, _) = try await restoredOnA_withBsLinesWaiting(restore, um)
+        var pressed = false
+        var restoreLines = 0
+        a.doc.mergeDeriveDidReturnForTesting = {
+            guard !pressed else { return }
+            pressed = a.doc.mergesInFlight > 0
+            restoreLines = a.restoreLines
+            um.undo()
+            await Task.yield()   // the undo runs to its wait for this merge
+        }
+        let said = try await notices {
+            try await a.merge()
+            a.doc.mergeDeriveDidReturnForTesting = nil
+            await a.doc.awaitPendingUndoWork()
+        }
+
+        XCTAssertTrue(pressed, "premise: ⌘Z was pressed while the merge was in flight")
+        let expected = ["Alpha.", "Beta.", "Gamma, from B.", "Delta, from B."]
+        XCTAssertEqual(a.page().map(\.text), expected, "the merged words stay on the page")
+        let cold = try await a.logged()
+        XCTAssertEqual(cold, expected.joined(separator: "\n\n"), "and a cold derive agrees")
+        XCTAssertEqual(a.restoreLines, restoreLines, "the undo wrote no restore")
+        XCTAssertEqual(said, [drifted], "and the writer is told why")
+        XCTAssertFalse(a.doc.consumeUndoCoherentApplyFlag(),
+                       "a declined undo leaves no apply flagged to keep the stack")
+    }
+
+    func test_undoOfARestoreOverAMergeThatOutlastsTheWaitWritesNothing() async throws {
+        try await pressUndoOverAStuckMerge(historyRestore)
+    }
+
+    func test_undoOfACheckpointRevertOverAMergeThatOutlastsTheWaitWritesNothing() async throws {
+        try await pressUndoOverAStuckMerge(checkpointRevert)
+    }
+
+    /// Every wait for a merge gives up in the end (`mergeWaitBound`). The page
+    /// is then still the one the restore left, and the merge's lines are not
+    /// in the mirror yet, so the undo declines on the merge itself.
+    private func pressUndoOverAStuckMerge(_ restore: Restore) async throws {
+        let um = UndoManager()
+        let (a, _) = try await restoredOnA_withBsLinesWaiting(restore, um)
+        a.doc.mergeWaitBoundForTesting = .zero
+        var pressed = false
+        var restoreLines = 0
+        a.doc.mergeDeriveDidReturnForTesting = {
+            guard !pressed else { return }
+            restoreLines = a.restoreLines
+            um.undo()
+            await a.doc.awaitPendingUndoWork()   // gives up on this merge, which is waiting for it
+            pressed = a.doc.mergesInFlight > 0
+            XCTAssertEqual(a.restoreLines, restoreLines, "the undo wrote no restore under the merge")
+        }
+        let said = try await notices { try await a.merge() }
+        a.doc.mergeDeriveDidReturnForTesting = nil
+
+        XCTAssertTrue(pressed, "premise: the merge was still in flight when the undo ended")
+        let expected = ["Alpha.", "Beta.", "Gamma, from B.", "Delta, from B."]
+        XCTAssertEqual(a.page().map(\.text), expected, "the merge lands whole")
+        let cold = try await a.logged()
+        XCTAssertEqual(cold, expected.joined(separator: "\n\n"), "and a cold derive agrees")
+        XCTAssertEqual(said, [drifted], "and the writer is told")
+    }
+
+    func test_redoOfARestorePressedWhileAMergeIsInFlight_itsUndoKeepsTheMergedWords() async throws {
+        try await pressRedoDuringAMerge(historyRestore)
+    }
+
+    func test_redoOfACheckpointRevertPressedWhileAMergeIsInFlight_itsUndoKeepsTheMergedWords() async throws {
+        try await pressRedoDuringAMerge(checkpointRevert)
+    }
+
+    /// ⇧⌘Z is the forward restore again, so it goes back to its moment
+    /// whatever arrived; its own ⌘Z returns the merged words.
+    private func pressRedoDuringAMerge(_ restore: Restore) async throws {
+        let um = UndoManager()
+        let (a, _) = try await restoredOnA_withBsLinesWaiting(restore, um)
+        um.undo()
+        await a.doc.awaitPendingUndoWork()
+        XCTAssertEqual(a.page().map(\.text), ["Alpha, typed on A.", "Beta.", "Gamma."], "premise: undone")
+        var pressed = false
+        a.doc.mergeDeriveDidReturnForTesting = {
+            guard !pressed else { return }
+            pressed = a.doc.mergesInFlight > 0
+            um.redo()
+            await Task.yield()
+        }
+        try await a.merge()
+        a.doc.mergeDeriveDidReturnForTesting = nil
+        await a.doc.awaitPendingUndoWork()
+        XCTAssertTrue(pressed, "premise: ⇧⌘Z was pressed while the merge was in flight")
+        XCTAssertEqual(a.page().map(\.text), ["Alpha.", "Beta.", "Gamma."], "premise: restored again")
+
+        um.undo()
+        await a.doc.awaitPendingUndoWork()
+
+        let expected = ["Alpha, typed on A.", "Beta.", "Gamma, from B.", "Delta, from B."]
+        XCTAssertEqual(a.page().map(\.text), expected, "⌘Z returns the merged words")
+        let cold = try await a.logged()
+        XCTAssertEqual(cold, expected.joined(separator: "\n\n"), "and a cold derive agrees")
+    }
+
+    /// The compensating restore cannot be written: the page stays as the
+    /// restore left it, and the writer, who pressed ⌘Z, is told.
+    func test_undoOfARestoreThatCannotBeSavedIsTold() async throws {
+        struct DiskFull: Error {}
+        let um = UndoManager()
+        let (a, _) = try await restoredOnA_withBsLinesWaiting(historyRestore, um)
+        a.doc.opStore.appendFailureForTesting = DiskFull()
+        let said = await notices {
+            um.undo()
+            await a.doc.awaitPendingUndoWork()
+        }
+        a.doc.opStore.appendFailureForTesting = nil
+        XCTAssertEqual(a.page().map(\.text), ["Alpha.", "Beta.", "Gamma."])
+        XCTAssertEqual(said, ["Couldn't undo the restore — the change couldn't be saved."])
+        XCTAssertFalse(a.doc.consumeUndoCoherentApplyFlag(), "no apply is left flagged to keep the stack")
+    }
+
     /// The safety net's Restore (`restoreLostWords`), ⌘Z, then B's Mac sets
     /// the same words down at the end and A merges; ⇧⌘Z writes nothing.
     func test_theRedoOfARestoreWhereAMergeBroughtTheWordsBackDoesNothing() async throws {
@@ -126,4 +302,9 @@ final class RestoreUndoOverAMergeTests: XCTestCase {
         let cold = try await a.logged()
         XCTAssertEqual(cold, "Alpha.\n\nGamma.\n\nBeta.", "a cold derive agrees")
     }
+}
+
+private extension SyncMac {
+    /// The restore lines in this Mac's log.
+    @MainActor var restoreLines: Int { doc.opLogSnapshot.filter { $0.kind == .checkpointRestore }.count }
 }

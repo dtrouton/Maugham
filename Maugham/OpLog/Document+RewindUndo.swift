@@ -255,26 +255,6 @@ extension Document {
             undoManager, actionName: actionName, target: self,
             workTaskSink: { [weak self] in self?._lastUndoWorkTask = $0 },
             undo: { doc in
-                // Fire-time guard: the live text must still equal the
-                // post-restore state. Native typing actions above us already
-                // unwound; anything else — a cross-device merge — means decline
-                // (History Rewind is the tool for that tangle), never clobber.
-                guard doc.paragraphs == postParagraphs, doc.sequence == postSequence else {
-                    // RULING-7 / M4-RW-026. The decline is correct and stays;
-                    // what was wrong is that only the log heard it, while the
-                    // writer pressed ⌘Z on a menu item reading "Undo Restore
-                    // from History" and got silence. Name the real cause and
-                    // point at the tool that CAN get them back, because
-                    // declining is not the same as being unable to help.
-                    documentLog.error("restoreToOpUndoable undo: text drifted since restore — ignoring")
-                    doc.notifyWriter(
-                        "Couldn't undo the restore — the document has changed since. History Rewind can take you back.")
-                    return
-                }
-                // Buffer swap runs mid-undo: the clear is both forbidden and
-                // unnecessary here (accept's revert-from-⌘Z precedent). Flag
-                // keeps the apply's fresh registration alive.
-                doc._undoCoherentApplyPending = true
                 // Compensating restore FORWARD to the pre-rewind tip, stamped
                 // `.undoRewind` so it never opens a task-rewind window.
                 //
@@ -290,7 +270,41 @@ extension Document {
                     // compensating restore's step 8, so each gets one line.
                     compensating = try await doc.restoreToOp(
                         opId: preTip, synthesisSource: .undoRewind,
-                        answeredByTheUndo: Set(returned).union(travelReaccepted))
+                        answeredByTheUndo: Set(returned).union(travelReaccepted),
+                        afterTheLastWait: {
+                            // Fire-time guard: the live text must still equal
+                            // the post-restore state. Native typing actions
+                            // above us already unwound; anything else, a
+                            // cross-device merge, means decline (History
+                            // Rewind is the tool for that tangle), never
+                            // clobber. Asked here, after the restore's own
+                            // flush: asked before it, a merge in flight at
+                            // the press landed inside the flush's wait, and
+                            // the restore to `preTip` took its words off the
+                            // page for every device (#177 U1). A merge the
+                            // flush gave up on has lines this mirror does not
+                            // hold, so it declines too.
+                            guard doc.mergesInFlight == 0, doc.paragraphs == postParagraphs,
+                                  doc.sequence == postSequence else { throw DriftedSinceTheRestore() }
+                            // Buffer swap runs mid-undo: the clear is both
+                            // forbidden and unnecessary here (accept's
+                            // revert-from-⌘Z precedent). Flag keeps the
+                            // apply's fresh registration alive. Never before
+                            // the wait: the merge's own apply would spend it
+                            // and keep a stack its text has moved under.
+                            doc._undoCoherentApplyPending = true
+                        })
+                } catch is DriftedSinceTheRestore {
+                    // RULING-7 / M4-RW-026. The decline is correct and stays;
+                    // what was wrong is that only the log heard it, while the
+                    // writer pressed ⌘Z on a menu item reading "Undo Restore
+                    // from History" and got silence. Name the real cause and
+                    // point at the tool that CAN get them back, because
+                    // declining is not the same as being unable to help.
+                    documentLog.error("restoreToOpUndoable undo: text drifted since restore, or a merge is still in flight — ignoring")
+                    doc.notifyWriter(
+                        "Couldn't undo the restore — the document has changed since. History Rewind can take you back.")
+                    return
                 } catch is PostureRefusal {
                     // Registered while this Mac could write here; a demotion
                     // has landed since. Said, never swallowed (Task 5's rule).
@@ -298,6 +312,20 @@ extension Document {
                     return
                 } catch {
                     documentLog.error("restoreToOpUndoable undo: compensating restore failed (\(error.localizedDescription, privacy: .public)) — declining before any lifecycle re-accept")
+                    // The flush or the restore's line would not write: said,
+                    // unless the line landed (a note's answer behind it
+                    // failed) or the piece has closed since.
+                    let landed = doc._opLogMirror.contains {
+                        $0.opId > originalRewindOpId && $0.kind == .checkpointRestore
+                            && $0.provenance?.synthesisSource == .undoRewind
+                    }
+                    if !landed, !(error is DocumentNotWritableError) {
+                        // No apply comes for the guard's flag to keep.
+                        if doc.paragraphs == postParagraphs, doc.sequence == postSequence {
+                            doc._undoCoherentApplyPending = false
+                        }
+                        doc.notifyWriter("Couldn't undo the restore — the change couldn't be saved.")
+                    }
                     return
                 }
                 if restoreChangedText && compensating.restoreOp == nil {
@@ -396,6 +424,10 @@ extension Document {
                 await redo(doc, undoManager)
             })
     }
+
+    /// A restore's ⌘Z found the page other than the restore left it, or a
+    /// merge still in flight: nothing is written.
+    private struct DriftedSinceTheRestore: Error {}
 
     /// Append the `.rewind`-flavored task marker that CLOSES the task-rewind
     /// window an earlier restore opened. `TaskDeriver` keys its window on the

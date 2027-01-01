@@ -3345,9 +3345,14 @@ public final class Document {
     /// still carries an order only where the writer changed one.
     internal static let mergeWaitBound: Duration = .seconds(5)
 
+    /// Test seam: a shorter bound for this Document, so a test can press over
+    /// a merge that outlasts the wait without waiting for it (`.zero`: every
+    /// wait gives up at once). Nil in production.
+    @ObservationIgnored internal var mergeWaitBoundForTesting: Duration?
+
     /// Returns once no merge is in flight, or once `mergeWaitBound` has passed.
     internal func awaitNoMergeInFlight() async {
-        let deadline = ContinuousClock.now.advanced(by: Self.mergeWaitBound)
+        let deadline = ContinuousClock.now.advanced(by: mergeWaitBoundForTesting ?? Self.mergeWaitBound)
         while mergesInFlight > 0 {
             let id = UUID()
             let finished = await withCheckedContinuation {
