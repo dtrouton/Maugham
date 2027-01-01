@@ -52,7 +52,7 @@ why. **Read `register/RULINGS.md` and nothing else.**
 | `MaughamCore.TreeWalk` | 61 | 0% | — | `07-summary.md` |
 | `MaughamCore.PaletteCardParser` | 47 | 34% | 16 reached | `07-summary.md` |
 | `MaughamCore.PaletteCardModel` | 40 | 40% | 16 reached | `07-summary.md` |
-| `Stores/TrashStore` + `ProjectStore+Trash` | 72 | 62% | 45 / 0 | `22-trash-reconciliation.md` |
+| `Stores/TrashStore` + `ProjectStore+Trash` | 73 | 62% | 45 / 0 | `22-trash-reconciliation.md` |
 | `OpLog/Document+Rewind` (+`RewindUndo`, `Deriver+Rewind`) | 44 | 59% | 26 / 0 | `24-rewind-reconciliation.md` |
 | `OpLog/Document+Annotations` (+`AnnotationDeriver`, `AnnotationInverse`) | 96 | 44% | 37 / 0 | `28-annotations-reconciliation.md` |
 | `Canvas/Promotion*` (the falsification module) | 79 | 66% | 52 / 0 | `29-promotion-falsification.md` |
@@ -60,7 +60,7 @@ why. **Read `register/RULINGS.md` and nothing else.**
 | `Stores/InboxStore` (+`InboxTranscriptionWorker`, the promote siblings) | 14 | 79% | 11 / 0 | — |
 | `OpLogStore` read paths + `Document.load`'s refusal (the spine's first slice) | 66 | 82% | 54 / 0 | — |
 
-The three MaughamCore rows are the 148 reconciled claims out of the ledger's 169; the app-layer rows are 383 further claims in their own files. **552 claims in the experiment, 520 reconciled.** The app layer stands at **235 complies / 0 violates** (MaughamCore's pure modules ran 31:1 — the inversion result).
+The three MaughamCore rows are the 148 reconciled claims out of the ledger's 169; the app-layer rows are 384 further claims in their own files. **553 claims in the experiment, 521 reconciled.** The app layer stands at **235 complies / 0 violates** (MaughamCore's pure modules ran 31:1 — the inversion result).
 
 App-layer claims are pinned by the PERMANENT suites in `MaughamTests/Claims/` — every full suite run and CI `mac-tests` re-verifies them; MaughamCore claims run as `register/ExperimentTests` (CI job `behavioural-claims`). Exception: the OpLog row's pins live where their subjects do — `MaughamTests/OpLog/` and the MaughamCore package tests (`core-tests`/`behavioural-claims`) — not under `Claims/`.
 
