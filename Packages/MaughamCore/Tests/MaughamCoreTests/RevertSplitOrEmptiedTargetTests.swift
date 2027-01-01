@@ -268,4 +268,38 @@ final class RevertSplitOrEmptiedTargetTests: XCTestCase {
         XCTAssertFalse(drifted("Two!\n", [line(4, .typingBurst, [("qqqq", "Two!\n", "Two!")])]))
         XCTAssertTrue(drifted("Two!", [line(4, .typingBurst, [("qqqq", "Two!", "Two! More.")])]))
     }
+
+    /// One line gives a paragraph's words under several of its ids (a copy
+    /// standing beside its original): the line's last change is the newest,
+    /// as `Deriver.newestText` reads it, on every device and at every launch
+    /// (#177 U5: a tie went to the set's order, seeded per process).
+    func test_theNewestTextOfALineThatNamesAParagraphTwiceIsItsLastChange() {
+        for n in 0..<8 {
+            let names = (0..<8).map { "n\(n)x\($0)" }
+            let ops = [line(1, .typingBurst, names.map { ($0, nil, "first \($0)") }),
+                       line(2, .typingBurst, names.reversed().map { ($0, nil, "second \($0)") })]
+            let newest = RevertLog(ops: ops).newestText(of: Set(names))
+            XCTAssertEqual(newest, "second \(names[0])")
+            XCTAssertEqual(newest, Deriver.newestText(of: Set(names), in: ops), "the two readers agree")
+        }
+    }
+
+    /// A paragraph to take out with no change to witness: one typed reason,
+    /// whether the accepted paragraph stands or comes back (#177 U3: the
+    /// phone said the paragraph was split, or gone, where the Mac said the
+    /// paragraphs the accept made were changed).
+    func test_aRewriteWithNothingToWitnessIsRefusedAsChanged() {
+        for returns in [false, true] {
+            let rewrite = SuggestionSplice.RevertRewrite(
+                paragraphId: "qqqq", returns: returns, prior: "Two B.", takenOut: ["ssss"], order: ["pppp", "qqqq", "rrrr"])
+            let revert = line(5, .claudeAcceptRevert, [("qqqq", "Two B.", "Two.")])
+            XCTAssertThrowsError(try rewrite.line(
+                revert, base: ["pppp", "qqqq", "ssss", "rrrr"], homes: .none, unmatchedCopies: [], witness: { _ in nil })) {
+                XCTAssertEqual($0 as? SuggestionSplice.Reshaped, .changed)
+            }
+            XCTAssertEqual(try rewrite.line(
+                revert, base: ["pppp", "qqqq", "ssss", "rrrr"], homes: .none, unmatchedCopies: [], witness: { _ in u(4) })
+                .removed?.map(\.witness), [u(4)])
+        }
+    }
 }

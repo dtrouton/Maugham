@@ -137,7 +137,7 @@ public enum SuggestionSplice {
     }
 
     /// What happened to the paragraph a suggestion was left on (C1).
-    public enum Reshaped: String, Equatable, Sendable, CaseIterable {
+    public enum Reshaped: String, Error, Equatable, Sendable, CaseIterable {
         /// A join took it into another paragraph (its home).
         case joined
         /// It was split since the suggestion was made, or the suggestion's
@@ -744,7 +744,7 @@ public enum SuggestionSplice {
     /// earlier Revert has taken out already (its note may still say
     /// Accepted), nor any where the paragraph reads as before the accept.
     /// Reverting the newest first takes out one at a time. What both apps'
-    /// question says (`revertTakesOthersSentence`).
+    /// question says (`revertConfirmMessage`).
     public static func othersARevertTakesOut(
         annotationId: String, ops: [Op], sequence: [String], paragraphs: [String: String], homes: ParagraphHomes
     ) -> Int {
@@ -778,13 +778,31 @@ public enum SuggestionSplice {
                               paragraphs: state.paragraphs, homes: state.homes)
     }
 
-    /// What both apps' Revert question adds where it takes `others` out too.
-    public static func revertTakesOthersSentence(_ others: Int) -> String? {
+    /// What `revertConfirmMessage` adds where a Revert takes `others` out too.
+    static func revertTakesOthersSentence(_ others: Int) -> String? {
         switch others {
         case ...0: nil
         case 1: "Another suggestion accepted in this paragraph since goes with it: to take out one change at a time, revert the newest first."
         default: "\(others) other suggestions accepted in this paragraph since go with it: to take out one change at a time, revert the newest first."
         }
+    }
+
+    /// `revertLeavesTheWords` over a derived state.
+    public static func revertLeavesTheWords(annotationId: String, ops: [Op], in state: Deriver.DerivedState) -> Bool {
+        revertLeavesTheWords(annotationId: annotationId, ops: ops, sequence: state.sequence,
+                             paragraphs: state.paragraphs, homes: state.homes)
+    }
+
+    /// **What both apps' Revert question says** under its title. Where the
+    /// writer has already put the old text back (`revertLeavesTheWords`), a
+    /// Revert replaces nothing; where other suggestions were accepted in the
+    /// paragraph since, they go too, and it says so.
+    public static func revertConfirmMessage(leavesTheWords: Bool, others: Int = 0) -> String {
+        if leavesTheWords {
+            return "The text already reads as it did before the accept, so nothing in it will change. The suggestion will be open again."
+        }
+        return ["Reverting will replace the current paragraph text with what it was before the accept. Edits made since the accept will be lost.",
+                revertTakesOthersSentence(others)].compactMap { $0 }.joined(separator: " ")
     }
 
     /// `acceptedTextDrifted` over a derived state.

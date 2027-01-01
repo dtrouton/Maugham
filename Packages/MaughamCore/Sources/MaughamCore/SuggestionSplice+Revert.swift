@@ -44,16 +44,17 @@ extension SuggestionSplice {
         /// device made and this one has not seen. Each removal is
         /// witnessed by the change its reader held (`witness`, by original
         /// id), so another device's unseen words there come back (RULING-68); an unmatched copy's is
-        /// that id alone (`Op.Removal.isExact`). Nil where a paragraph to
-        /// take out has no change to witness: nothing is written.
+        /// that id alone (`Op.Removal.isExact`). Throws `.changed` where a
+        /// paragraph to take out has no change to witness: nothing is
+        /// written, and both apps say that one reason (#177 U3).
         public func line(
             _ op: Op, base: [String], homes: ParagraphHomes, unmatchedCopies: Set<String>,
             witness: (String) -> String?
-        ) -> Op? {
+        ) throws(Reshaped) -> Op {
             var removed: [Op.Removal] = []
             for id in takenOut {
                 let original = homes.original(of: id)
-                guard let seen = witness(original) else { return nil }
+                guard let seen = witness(original) else { throw .changed }
                 removed.append(Op.Removal(paragraphId: original, witness: seen, exact: unmatchedCopies.contains(original)))
             }
             return op.withSequence(order).markedStepTwo(
@@ -98,8 +99,9 @@ public final class RevertLog {
     fileprivate let reverted: [Op]
     /// Each id's oldest manuscript line that gave it text.
     fileprivate let firstText: [String: String]
-    /// Each id's newest text, with the line that gave it.
-    private let newest: [String: (opId: String, line: Int, text: String)]
+    /// Each id's newest text, with the line that gave it and the change's
+    /// place in that line.
+    private let newest: [String: (opId: String, line: Int, change: Int, text: String)]
     /// The orders the log names, newest first: a line's own, then the one it
     /// was arranged from, read for the paragraphs it took out (`only`).
     private let orders: [(order: [String], only: Set<String>?)]
@@ -111,7 +113,7 @@ public final class RevertLog {
         work = ops.count
         accepts = SuggestionSplice.newestAppliedAccepts(in: ops)
         var applied: [Op] = [], firstAccept: [String: String] = [:], firstText: [String: String] = [:]
-        var newest: [String: (opId: String, line: Int, text: String)] = [:], ordering: [Int] = []
+        var newest: [String: (opId: String, line: Int, change: Int, text: String)] = [:], ordering: [Int] = []
         var decided: [String: Op] = [:]
         for (i, op) in ops.enumerated() where Deriver.appliesToManuscript(op.kind) {
             if op.kind == .claudeAccept, !op.changes.isEmpty {
@@ -123,10 +125,10 @@ public final class RevertLog {
             if op.kind == .claudeAccept || op.kind == .claudeAcceptRevert, let note = op.provenance?.sourceAnnotationId,
                decided[note].map({ $0.opId < op.opId }) ?? true { decided[note] = op }
             if op.sequence != nil || op.arrangedFrom != nil { ordering.append(i) }
-            for change in op.changes {
+            for (at, change) in op.changes.enumerated() {
                 firstText[change.paragraphId] = min(firstText[change.paragraphId] ?? op.opId, op.opId)
                 if newest[change.paragraphId].map({ !Deriver.opOrder(op, ops[$0.line]) }) ?? true {
-                    newest[change.paragraphId] = (op.opId, i, change.next)
+                    newest[change.paragraphId] = (op.opId, i, at, change.next)
                 }
             }
         }
@@ -157,9 +159,10 @@ public final class RevertLog {
     /// The oldest first accept that reshaped its paragraph.
     fileprivate lazy var firstReshaping: String? = applied.filter(reshapes).map(firstAccept(of:)).min()
 
-    /// The newest text the log gave any of `names`.
+    /// The newest text the log gave any of `names`; of two in one line, the
+    /// later change (`Deriver.newestText`'s rule), never a set's own order.
     func newestText(of names: Set<String>) -> String? {
-        names.compactMap { newest[$0] }.max { ($0.opId, $0.line) < ($1.opId, $1.line) }?.text
+        names.compactMap { newest[$0] }.max { ($0.opId, $0.line, $0.change) < ($1.opId, $1.line, $1.change) }?.text
     }
 
     /// Each paragraph → the newest of `orders` that names it, as far as they

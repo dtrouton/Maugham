@@ -713,17 +713,18 @@
   "claim_id": "M9-OL-049",
   "scope": "Mac `Document.restoreLostWords(asParagraph:)` ← the safety net's Restore and `RecoveredHistorySheet.append`",
   "kind": "POSTCONDITION",
-  "statement": "The safety net's Restore and Recovered History's Restore bring a lost paragraph back as itself: the same id, with its words as the log last held them; its swept notes reopen, its translation is attached again, and its deleted to-do reopens. Each press is its own ⌘Z, which takes the paragraph out through the removal door; overlapping presses set an orphan down once; a ⇧⌘Z of a Restore where a merge has brought the words back since its ⌘Z writes nothing and says nothing, so they stand once (#174 R7); a cold derive agrees on both Macs. Where it goes and what the sheet says are M9-OL-054.",
+  "statement": "The safety net's Restore and Recovered History's Restore bring a lost paragraph back as itself: the same id, with its words as the log last held them; its swept notes reopen, its translation is attached again, and its deleted to-do reopens. Each press is its own ⌘Z, which takes the paragraph out through the removal door; overlapping presses set an orphan down once; a ⇧⌘Z of a Restore where a merge has brought the words back since its ⌘Z writes nothing and says nothing, so they stand once (#174 R7), while words another paragraph already showed when the ⌘Z took the restored one out are no return of it, and the ⇧⌘Z puts it back (#177 U4); a cold derive agrees on both Macs. Where it goes and what the sheet says are M9-OL-054.",
   "source": {
    "type": "PRODUCTION",
-   "ref": "MaughamTests/OpLog/RestoreAsItselfTests.swift: test_restoreBringsTheParagraphBackAsItself_onBothMacs_andAfterAColdReload, test_recoveredHistoryRestoresTheOrphanAsItselfInItsPlace_onBothMacs_andAfterAColdReload, test_recoveredHistoryPlacesAfterTheNearestRecordedPredecessorThatStands, test_undoOfARestoreRemovesTheReturnedParagraph_andRedoReturnsItAgain, test_twoOverlappingRestoresOfOneOrphanSetItDownOnce, test_restoreAllPutsTwoAdjacentOrphansBackInTheirRecordedOrder_eachItsOwnUndo; MaughamTests/OpLog/RestoreUndoOverAMergeTests.swift: test_theRedoOfARestoreWhereAMergeBroughtTheWordsBackDoesNothing; MaughamTests/OpLog/ToldNotSilentPropertyTests.swift: test_doorActs_keepEveryNoteOnItsParagraph"
+   "ref": "MaughamTests/OpLog/RestoreAsItselfTests.swift: test_restoreBringsTheParagraphBackAsItself_onBothMacs_andAfterAColdReload, test_recoveredHistoryRestoresTheOrphanAsItselfInItsPlace_onBothMacs_andAfterAColdReload, test_recoveredHistoryPlacesAfterTheNearestRecordedPredecessorThatStands, test_undoOfARestoreRemovesTheReturnedParagraph_andRedoReturnsItAgain, test_twoOverlappingRestoresOfOneOrphanSetItDownOnce, test_restoreAllPutsTwoAdjacentOrphansBackInTheirRecordedOrder_eachItsOwnUndo; MaughamTests/OpLog/RestoreUndoOverAMergeTests.swift: test_theRedoOfARestoreWhereAMergeBroughtTheWordsBackDoesNothing, test_theRedoOfARestoreWritesWhereTheSameWordsStoodBeforeItsUndo; MaughamTests/OpLog/ToldNotSilentPropertyTests.swift: test_doorActs_keepEveryNoteOnItsParagraph"
   },
   "warrant": "HIGH",
   "intent": "INTENTIONAL — RULING-76 ('anything restored comes back as itself', the design's goal 2, approved with the design)",
   "reachability": "LIVE — the safety net's Restore; History ▸ Recovered History ▸ Restore",
   "evidence": {
    "property_test": null
-  }
+  },
+  "fix_history": "Until 2027-01-01 the ⇧⌘Z compared with the count taken at the original press, so the same words merged in between the press and its ⌘Z made it do nothing, silently (#177 U4)"
  },
  {
   "claim_id": "M9-OL-050",

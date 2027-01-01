@@ -578,16 +578,20 @@ struct AnnotationWriter: Sendable {
                 // line takes the pieces out or brings the paragraph back. It
                 // carries those records, so only a book that holds the rule
                 // takes it; in an older one the revert is refused, as before.
-                guard bookHoldsTheToldRule(), let line = rewrite.line(
-                    try makeAcceptRevert(for: annotation, acceptOp: accept, into: rewrite.paragraphId,
-                                         currentParagraph: rewrite.prior),
-                    base: state.sequence, homes: state.homes,
-                    unmatchedCopies: Set(state.unmatchedCopies.map(\.paragraphId)),
-                    witness: { state.latestChange[$0] }) else {
+                guard bookHoldsTheToldRule() else {
                     if rewrite.returns { throw WriteError.revertParagraphGone(annotationId: annotation.id) }
                     throw WriteError.revertParagraphReshaped(annotationId: annotation.id, why: .split)
                 }
-                return line
+                let line = try makeAcceptRevert(
+                    for: annotation, acceptOp: accept, into: rewrite.paragraphId, currentParagraph: rewrite.prior)
+                do {
+                    return try rewrite.line(
+                        line, base: state.sequence, homes: state.homes,
+                        unmatchedCopies: Set(state.unmatchedCopies.map(\.paragraphId)),
+                        witness: { state.latestChange[$0] })
+                } catch {
+                    throw WriteError.revertParagraphReshaped(annotationId: annotation.id, why: error)
+                }
             case .reshaped(let why):
                 throw WriteError.revertParagraphReshaped(annotationId: annotation.id, why: why)
             case .gone:
@@ -618,11 +622,15 @@ struct AnnotationWriter: Sendable {
             annotationId: annotationId, ops: read.ops, in: Deriver.deriveWithSequenceFallback(ops: read.ops))
     }
 
-    /// What that confirm adds where other suggestions accepted in the
-    /// paragraph go with the Revert: Core's sentence, the Mac's too.
-    static func revertTakesOthersSentence(annotationId: String, in read: AnnotationLoading.JudgedOps) -> String? {
-        SuggestionSplice.revertTakesOthersSentence(SuggestionSplice.othersARevertTakesOut(
-            annotationId: annotationId, ops: read.ops, in: Deriver.deriveWithSequenceFallback(ops: read.ops)))
+    /// What that confirm says: Core's words, the Mac's too. That nothing in
+    /// the text will change where the writer has put the old words back
+    /// (#177 U2); else that edits go, and any other suggestion accepted in
+    /// the paragraph since.
+    static func revertConfirmMessage(annotationId: String, in read: AnnotationLoading.JudgedOps) -> String {
+        let state = Deriver.deriveWithSequenceFallback(ops: read.ops)
+        return SuggestionSplice.revertConfirmMessage(
+            leavesTheWords: SuggestionSplice.revertLeavesTheWords(annotationId: annotationId, ops: read.ops, in: state),
+            others: SuggestionSplice.othersARevertTakesOut(annotationId: annotationId, ops: read.ops, in: state))
     }
 
     /// **The phone marks a line only when it carries words, and only in a

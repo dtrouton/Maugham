@@ -1101,12 +1101,13 @@ extension Document {
                 sourceAnnotationId: id))
         let op: Op
         if let rewrite {
-            guard let line = rewrite.line(
-                words, base: arrangedFrom, homes: liveHomes, unmatchedCopies: Set(unmatchedCopyWords.keys),
-                witness: { removalWitnesses[$0] ?? latestChange[$0] }) else {
-                throw AnnotationRevertError.paragraphReshaped(.changed)
+            do {
+                op = try rewrite.line(
+                    words, base: arrangedFrom, homes: liveHomes, unmatchedCopies: Set(unmatchedCopyWords.keys),
+                    witness: { removalWitnesses[$0] ?? latestChange[$0] })
+            } catch {
+                throw AnnotationRevertError.paragraphReshaped(error)
             }
-            op = line
         } else {
             op = words.markedStepTwo(created: mints(in: [change]))
         }

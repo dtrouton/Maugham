@@ -3077,6 +3077,10 @@ public final class Document {
                     ? Op.Provenance(synthesisSource: .anchorSplice)
                     : nil
             )
+            // Once for the line, not once for each paragraph it brings back
+            // (#177 U6): beside a join or split since the last load it is
+            // worked out over the whole page.
+            let homes = liveHomes
             let line = Document.recordedLine(
                 op,
                 removed: removals(
@@ -3084,7 +3088,7 @@ public final class Document {
                     guesses: guessMarks.removed),
                 created: mints(in: carried),
                 restored: restored, splits: splitMarks, guessed: guessMarks.guessed, arrangedFrom: arrangedFrom,
-                homes: liveHomes, lastOrder: { self.logForReverts().lastOrder(holding: $0, homes: self.liveHomes) })
+                homes: homes, lastOrder: { self.logForReverts().lastOrder(holding: $0, homes: homes) })
             try await opStore.append(line)
             if let landed = burstAppendDidLandForTesting {
                 burstAppendDidLandForTesting = nil
@@ -3345,9 +3349,14 @@ public final class Document {
     /// still carries an order only where the writer changed one.
     internal static let mergeWaitBound: Duration = .seconds(5)
 
+    /// Test seam: a shorter bound for this Document, so a test can press over
+    /// a merge that outlasts the wait without waiting for it (`.zero`: every
+    /// wait gives up at once). Nil in production.
+    @ObservationIgnored internal var mergeWaitBoundForTesting: Duration?
+
     /// Returns once no merge is in flight, or once `mergeWaitBound` has passed.
     internal func awaitNoMergeInFlight() async {
-        let deadline = ContinuousClock.now.advanced(by: Self.mergeWaitBound)
+        let deadline = ContinuousClock.now.advanced(by: mergeWaitBoundForTesting ?? Self.mergeWaitBound)
         while mergesInFlight > 0 {
             let id = UUID()
             let finished = await withCheckedContinuation {

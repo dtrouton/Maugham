@@ -138,8 +138,10 @@ extension Document {
         // before the save, and the words can come back during it.
         if refusingWhereTheWordsStand?() == true { throw UnexplainedLoss.RestoreRefusal.wordsStandAgain }
         // How many paragraphs show the words before this press sets them
-        // down: its ⇧⌘Z asks against it (#174 R7).
-        let showingBefore = paragraphsShowing(text)
+        // down: its ⇧⌘Z asks against it (#174 R7), until its ⌘Z takes them
+        // out and counts again: words that came to stand elsewhere between
+        // the press and the ⌘Z are no return of these (#177 U4).
+        let showing = ShowingBefore(paragraphsShowing(text))
 
         // Use The Other's choreography: the text reaches the editor as an
         // external replace, so native typing undo is dropped first and the
@@ -203,6 +205,7 @@ extension Document {
                 // deletion: the line names the paragraph, never a rewrite.
                 doc._undoCoherentApplyPending = true
                 doc.deleteParagraph(id: restored)
+                showing.count = doc.paragraphsShowing(text)
                 await doc.refusingLoudly { try await doc.flushBurstNow() }
             },
             redo: { [weak undoManager] doc in
@@ -212,7 +215,7 @@ extension Document {
                     // stand (#174 R7, the plan's D2).
                     try await doc.restoreLostWords(
                         text, at: place, asParagraph: returning, undoManager: undoManager, mayWrite: mayWrite,
-                        unlessStanding: { doc.wordsStanding(text, root: returning, showingBefore: showingBefore) })
+                        unlessStanding: { doc.wordsStanding(text, root: returning, showingBefore: showing.count) })
                 } catch is PostureRefusal {
                     doc.declineUndo(.redoRestoreLostWordsText)
                 } catch {
@@ -227,6 +230,13 @@ extension Document {
         try await flushBurstNow()
         whenSaved?()
         return restored
+    }
+
+    /// The count a Restore's ⇧⌘Z asks against, shared with its ⌘Z.
+    @MainActor
+    private final class ShowingBefore {
+        var count: Int
+        init(_ count: Int) { self.count = count }
     }
 
     /// **Where `text`'s words stand**, or nil: more paragraphs show them
