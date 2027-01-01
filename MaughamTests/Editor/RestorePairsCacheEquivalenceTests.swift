@@ -62,7 +62,7 @@ final class RestorePairsCacheEquivalenceTests: XCTestCase {
             if i > 0 && rng.next() % 8 == 0 && !lastText.isEmpty {
                 text = lastText
             }
-            let id = ParagraphID.mint()
+            let id = ParagraphID.mintUnique(excluding: Set(map.keys))
             map[id] = text
             order.append(id)
             lastText = text
@@ -95,6 +95,17 @@ final class RestorePairsCacheEquivalenceTests: XCTestCase {
                 id: nil, text: makePara(wordCount: 1 + Int(rng.next() % 10), rng: &rng)))
         }
         return out
+    }
+
+    // The four-worker CI run hit hw1d twice in one corpus. Duplicate
+    // text is intentional, but storedOrder must contain each ID only once.
+    func test_storedCorpusRetriesARepeatedParagraphID() {
+        ParagraphID.queuedForTesting = ["hw1d", "hw1d", "hw2d"]
+        defer { ParagraphID.queuedForTesting = [] }
+        var rng = SplitMix64(seed: 0xCACEED)
+        let stored = Self.makeStored(count: 2, rng: &rng)
+        XCTAssertEqual(stored.order, ["hw1d", "hw2d"])
+        XCTAssertEqual(stored.map.count, stored.order.count)
     }
 
     // MARK: - 1 & 2: cold + warm cache == no cache (single call)

@@ -288,7 +288,7 @@ final class RestorePairsEquivalenceTests: XCTestCase {
         var order: [String] = []
         // Mint distinct 4-char ids; all carry identical text "CUT TO:".
         for _ in 0..<n {
-            let id = ParagraphID.mint()
+            let id = ParagraphID.mintUnique(excluding: Set(stripped.keys))
             stripped[id] = "CUT TO:"
             order.append(id)
         }
@@ -313,7 +313,7 @@ final class RestorePairsEquivalenceTests: XCTestCase {
         var stripped: [String: String] = [:]
         var order: [String] = []
         for _ in 0..<n {
-            let id = ParagraphID.mint()
+            let id = ParagraphID.mintUnique(excluding: Set(stripped.keys))
             stripped[id] = "CUT TO:"
             order.append(id)
         }
