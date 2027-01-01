@@ -302,6 +302,39 @@ final class RestoreUndoOverAMergeTests: XCTestCase {
         let cold = try await a.logged()
         XCTAssertEqual(cold, "Alpha.\n\nGamma.\n\nBeta.", "a cold derive agrees")
     }
+
+    /// The safety net's Restore, B's Mac sets the same words down at the end
+    /// and A merges, then ⌘Z and ⇧⌘Z: the redo puts its own paragraph back.
+    /// The words B wrote stood before the ⌘Z, so they are no return of the
+    /// restored ones (#177 U4).
+    func test_theRedoOfARestoreWritesWhereTheSameWordsStoodBeforeItsUndo() async throws {
+        let rig = try await SyncRig.book("Alpha.\n\nBeta.\n\nGamma.", macs: 2, prefix: "restore-redo-standing-before")
+        self.rig = rig
+        let a = rig.macs[0], b = rig.macs[1]
+        let ids = a.doc.sequence
+        a.type("\n\nBeta.", "")
+        try await a.flush()
+        try await rig.exchange(a, b)
+
+        let um = UndoManager()
+        try await a.doc.restoreLostWords("Beta.", at: .after(ids[0]), asParagraph: ids[1], undoManager: um)
+        b.type("Gamma.", "Gamma.\n\nBeta.")
+        try await b.flush()
+        try b.send(to: a)
+        try await a.merge()
+        let both = ["Alpha.", "Beta.", "Gamma.", "Beta."]
+        XCTAssertEqual(a.page().map(\.text), both, "premise: the restored words, and B's own")
+
+        um.undo()
+        await a.doc.awaitPendingUndoWork()
+        XCTAssertEqual(a.page().map(\.text), ["Alpha.", "Gamma.", "Beta."], "premise: ⌘Z took the restored one out")
+        um.redo()
+        await a.doc.awaitPendingUndoWork()
+
+        XCTAssertEqual(a.page().map(\.text), both, "⇧⌘Z puts it back")
+        let cold = try await a.logged()
+        XCTAssertEqual(cold, both.joined(separator: "\n\n"), "a cold derive agrees")
+    }
 }
 
 private extension SyncMac {
