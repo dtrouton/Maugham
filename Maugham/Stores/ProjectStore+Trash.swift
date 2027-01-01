@@ -473,6 +473,8 @@ extension ProjectStore {
            !ResearchTextRole.isInsideAResearchRoot(landing, structure: manifest.structure) {
             throw ProjectStoreError.outsideResearch(title: item.title)
         }
+        try refuseAddingToAHeldFolder(
+            parentId: targetParentId, folder: (destination as NSString?)?.deletingLastPathComponent)
         let entry = try await trashStore.restore(trashId: entryId, to: destination)
 
         var report = TrashRestoreReport()
@@ -539,6 +541,8 @@ extension ProjectStore {
     /// own row, because `TrashStore.restore` lands the FILE beside the live file
     /// — the row and the disk agree afterwards (RULING-41).
     private func restorePriorVersion(entryId: String) async throws -> TrashRestoreReport {
+        let beside = trashEntries.first { $0.id == entryId }?.originalRelativePath as NSString?
+        try refuseAddingToAHeldFolder(parentId: nil, folder: beside?.deletingLastPathComponent)
         let entry = try await trashStore.restore(trashId: entryId)
         // Nothing landed: a `carriesFile: false` entry, which no prior version
         // is written as. Nothing to point a row at, and inventing one would

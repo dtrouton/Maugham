@@ -1150,5 +1150,21 @@
   "evidence": {
    "property_test": null
   }
+ },
+ {
+  "claim_id": "M3-TR-073",
+  "scope": "ProjectStore.restoreResearchItem, restorePriorVersion — a folder another verb is moving",
+  "kind": "PRECONDITION",
+  "statement": "A Trash restore that would land in a Research group, or a piece's research folder, that a move or rename holds is refused before anything is moved: researchBeingMoved, “Couldn’t add to “<title>”: it was being moved just then. Try again in a moment.”, through the one helper every way into Research asks (ProjectStore.refuseAddingToAHeldFolder; TripwireGrepTests.researchAdderFunctions). The Trash entry is still whole, and the same restore succeeds once the move has ended. A restore to a folder nothing holds is untouched. Before this (#150) the item came back at the folder's old path and its row could be dropped by the move's rewrite. The refusal is the 2027-01-01 hardening plan's decision",
+  "source": {
+   "type": "PRODUCTION",
+   "ref": "MaughamTests/Stores/ResearchCreateMidMoveTests.swift: test_aGroupBeingMoved_takesNothingNew_norDoesAGroupInsideIt"
+  },
+  "warrant": "HIGH",
+  "intent": "INTENTIONAL — docs/superpowers/plans/2027-01-01-hardening.md, Decisions, #150 mid-move",
+  "reachability": "LIVE — a restore from the Trash pane, or ⌘⌥Z, while a move or rename of the group it was deleted from waits for its documents to close and its notes to be saved",
+  "evidence": {
+   "property_test": null
+  }
  }
 ]

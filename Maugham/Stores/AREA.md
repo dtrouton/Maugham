@@ -159,22 +159,23 @@ Two things deliberately live elsewhere:
 - **`Task { [weak self] … guard let self … await … }` holds the owner across every await after the guard.** Bind `self` in a scope that ends before the suspension, take what the await needs as values, and end the pass when the store is gone.
 
 ### The typed user-content mover
-**Typed user-content mover** — the three entry points, each on `DocumentStore`:
+Three entry points, each on `DocumentStore`:
 
 | Entry point | Use for |
 |---|---|
 | `relocate(plan:)` | a flat `RenamePlan` batch: rename, reorder, cross-group move (`renameStructureItem`, `moveStructureItem`, `moveResearchItem`, `moveResearchItems`) |
-| `relocateUserContent(affectedPaths:perform:)` | a bespoke move: the Collection piece's two-phase temp-suffix folder swap (`movePiece`/`renamePiece`), a note plus its `<slug>_assets/` (`renameResearchPath`). Run each step in `perform` with `coordinatedMove`/`coordinatedWrite` |
+| `relocateUserContent(affectedPaths:perform:)` | a bespoke move: the Collection piece's folders (`renumberPieceFolders`, shared by `movePiece` and Tidy; `renamePiece`), a note plus its `<slug>_assets/` (`renameResearchPath`). Run each step in `perform` with `coordinatedMove`/`coordinatedWrite` |
 | `trash(relativePath:using:…)` | soft-delete into `<project>/.trash/` (`deleteStructureItem`, `deleteResearchItem`, `deleteResearchItems`) |
 
 - **User content means** a manuscript `.md`/`.fountain`, a Collection piece folder, or a research note or folder.
-- **Each entry point closes, unregisters and flushes before any file call** (`closeFlushAndUnregister`: every open `Document` at an affected path, plus `flushPendingSave()` for the research-note debounce).
-- **A note and its `<slug>_assets/` dedup jointly through the one helper, `researchDedupedNotePair`**: the stem must be free for the note AND for `<stem>_assets` (an orphaned assets folder makes a leaf-only dedup collide). Never write a second copy.
-- **`moveResearchItems` builds ONE `RenamePlan` for the whole batch** (files, group folders with descendant path rewrites, each note's `<slug>_assets/`) and calls `relocate(plan:)` once. Validation (unknown ids, cycles, cross-scope moves of a `hasAFixedHome` role) runs before any file call and fails the batch. `.link` items move in the manifest only.
-- **`deleteResearchItems(ids:)` is one validation pass, one `trashResearchItemCore` per id, one manifest save.** A `.link`, or a row whose file is gone (no-such-file only), takes `TrashStore.recordManifestOnlyTrash` (a meta.json, no file). A failure partway saves what landed, arms ⌘⌥Z and throws `deletedInPart`. An item another verb is moving is refused (`researchItemIsInFlightElsewhere`).
+- **Each entry point closes, unregisters and flushes before any file call** (`closeFlushAndUnregister`: every open `Document` at an affected path, plus `flushPendingSave()`).
+- **A note and its `<slug>_assets/` dedup jointly through the one helper, `researchDedupedNotePair`**: the stem must be free for the note AND for `<stem>_assets` (one may be orphaned).
+- **`moveResearchItems` builds ONE `RenamePlan` per batch** (each note's `<slug>_assets/` too) and calls `relocate(plan:)` once. Validation (unknown ids, cycles, cross-scope moves of a `hasAFixedHome` role) runs before any file call and fails the batch. `.link` items move in the manifest only.
+- **`deleteResearchItems(ids:)` is one validation pass, one `trashResearchItemCore` per id, one manifest save.** A `.link`, or a row whose file is gone (no-such-file only), takes `TrashStore.recordManifestOnlyTrash`. A failure partway saves what landed, arms ⌘⌥Z and throws `deletedInPart`. An item another verb is moving is refused (`researchItemIsInFlightElsewhere`).
+- **Nothing is added to a group or a piece's research folder that a move or rename holds**: every adder asks `refuseAddingToAHeldFolder` before making a file (census). A mover rewrites the live rows, never a copy from before its wait.
 - **A new mover of user content routes through one of the three entry points.** Raw moves need an `// internal-move:` marker and are allowed only for: `promotePieceToProject`'s staging moves; their inverse in `rollbackPromotionStaging`; the no-`DocumentStore` fallback branches (unit tests, and `ProjectStore.load`). A raw `removeItem` says `// raw-delete: <why>`.
-- **A promotion closes only what it moves**: `withdrawForPromotion` closes the piece's `Document` and holds its path; every manuscript load passes `DocumentStore.loadManuscript`, which refuses a held path (`ManuscriptBeingPromoted`, census). One promotion at a time; the presenter stays; the rollback stays raw.
-- **A failed promotion moves its staged files BACK from a record, never a re-derivation**: each staging helper returns its `PromotionStagedMove`, and `rollbackPromotionStaging` walks them in reverse. A failed move-back logs and keeps the staging tree; one stranded path aborts nothing; a consumed tree means it completed.
+- **A promotion closes only what it moves**: `withdrawForPromotion` closes the piece's `Document` and holds its path; every manuscript load passes `DocumentStore.loadManuscript`, which refuses a held path (`ManuscriptBeingPromoted`, census). One promotion at a time; the presenter stays.
+- **A failed promotion moves its staged files BACK from a record, never a re-derivation**: each staging helper returns its `PromotionStagedMove`, and `rollbackPromotionStaging` walks them in reverse. A failed move-back logs and keeps the staging tree; one stranded path aborts nothing.
 - **Palette card writes go through `paletteCoordinatedWrite(_:to:itemId:by:typed:)`**, never a raw `.write(to:)`; its fallback, only where no `DocumentStore` ever was, is `writeResearchTextWithoutDoor`, the one no-door writer (`TripwireGrepTests.test_noRawWriteInPaletteStore`).
 
 ### Manifest adoption and structural verbs

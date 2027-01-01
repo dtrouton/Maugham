@@ -34,6 +34,7 @@ extension ProjectStore {
         title: String,
         kind: ResearchItem.AssetKind?
     ) async throws -> ResearchItem {
+        try refuseAddingToAHeldFolder(parentId: parentId)
         let now = Date()
         let item: ResearchItem
         if kind == nil {
@@ -89,6 +90,7 @@ extension ProjectStore {
         in parentPath: String, parentId: String?, beside siblings: [ResearchItem],
         title: String, role: ResearchRole?
     ) async throws -> ResearchItem {
+        try refuseAddingToAHeldFolder(parentId: parentId, folder: parentPath)
         let taken = Set(siblings.filter { $0.type == .group }.map(\.title))
         var resolved = title
         var counter = 2
@@ -140,6 +142,7 @@ extension ProjectStore {
         isOriginal: Bool = false
     ) async throws -> ResearchItem {
         beginStructuralVerb(); defer { endStructuralVerb() }
+        try refuseAddingToAHeldFolder(parentId: parentId)
         guard let documentStore else {
             throw ProjectStoreError.fileSystemError("DocumentStore not available")
         }
@@ -195,6 +198,7 @@ extension ProjectStore {
         title: String,
         url linkURL: String
     ) async throws -> ResearchItem {
+        try refuseAddingToAHeldFolder(parentId: parentId)
         let item = ResearchItem(
             id: Self.newId(prefix: "res"),
             title: title,
@@ -218,6 +222,7 @@ extension ProjectStore {
         parentId: String?,
         title: String = "Untitled Note"
     ) async throws -> ResearchItem {
+        try refuseAddingToAHeldFolder(parentId: parentId)
         let folderPath = try newNoteFolder(parentId: parentId)
         let parentFolder = try resolvedProjectPathToChange(folderPath, isDirectory: true)
         try FileManager.default.createDirectory(
@@ -358,6 +363,7 @@ extension ProjectStore {
         in folder: String, parentId: String?, title: String, content: ResearchTableContent? = nil
     ) async throws -> ResearchItem {
         beginStructuralVerb(); defer { endStructuralVerb() }
+        try refuseAddingToAHeldFolder(parentId: parentId, folder: folder)
         guard let documentStore else {
             throw ProjectStoreError.fileSystemError("DocumentStore not available")
         }
@@ -616,6 +622,8 @@ extension ProjectStore {
             throw ProjectStoreError.structureMissing
         }
         let parentId = findResearchParentId(of: id, in: manifest.research, parent: nil)
+        try refuseAddingToAHeldFolder(
+            parentId: parentId, folder: (source.path as NSString?)?.deletingLastPathComponent)
         let newTitle = "Copy of " + source.title
 
         var copy = source
@@ -767,6 +775,38 @@ extension ProjectStore {
         researchItemsInFlight.contains(id) && !ResearchItemsMoving.byThisTask.contains(id)
     }
 
+    /// **Nothing is added to a Research group, or to a piece's research
+    /// folder, that another verb is moving** (#150). A note made there would
+    /// be written at the folder's old path, or left behind by the move's
+    /// rewrite, so it is refused before any file is made, and told. Every
+    /// function that adds a row to Research asks this
+    /// (`TripwireGrepTests.test_everythingThatAddsToResearchAsksWhetherTheFolderIsHeld`).
+    /// `folder` is where the item goes, needed where no row stands for it: a
+    /// piece's folder is held by the piece, which may have no Research yet,
+    /// and by a promotion from its start.
+    func refuseAddingToAHeldFolder(parentId: String?, folder: String? = nil) throws {
+        let parent = parentId.flatMap { findResearchItem(id: $0, in: manifest.research) }
+        if let parent, researchItemIsInFlightElsewhere(parent.id) {
+            throw ProjectStoreError.researchBeingMoved(title: parent.title)
+        }
+        // A group recording no folder stands where its root does.
+        guard let folder = folder ?? parent?.path ?? parentId.flatMap({
+            Self.researchRootPath(ofItemId: $0, in: manifest.research)
+        }) else { return }
+        let inside = folder + "/item"
+        if let group = TreeWalk.first(in: manifest.research, where: { row in
+            row.type == .group && researchItemIsInFlightElsewhere(row.id)
+                && row.path.map { inside.hasPrefix($0 + "/") } == true
+        }) {
+            throw ProjectStoreError.researchBeingMoved(title: parent?.title ?? group.title)
+        }
+        if let pieceId = researchScopePieceId(ofPath: inside),
+           researchItemIsInFlightElsewhere(pieceId) || promotionInFlight == pieceId {
+            let piece = manifest.structure.first { $0.id == pieceId }
+            throw ProjectStoreError.researchBeingMoved(title: parent?.title ?? piece?.title ?? "Research")
+        }
+    }
+
     /// **`body` moves the files of the Research items `ids` (each one's
     /// descendants too)** — a move, a rename, a trash. Each verb wraps ONLY
     /// the span from just before it calls the typed mover until the
@@ -778,9 +818,13 @@ extension ProjectStore {
     /// save that meets it away, `ResearchNoteDoor.write`). The ids leave when
     /// `body` returns or throws, and a note released then whose timer's save
     /// the span stopped has its timer set again
-    /// (`DocumentStore.researchNoteSpanEnded`).
-    func withResearchItemsInFlight<T>(_ ids: [String], _ body: () async throws -> T) async rethrows -> T {
-        var all: [String] = []
+    /// (`DocumentStore.researchNoteSpanEnded`). `pieces` are the pieces whose
+    /// whole folders `body` moves: held by their own ids, so nothing is added
+    /// to a research folder that is still empty (`refuseAddingToAHeldFolder`).
+    func withResearchItemsInFlight<T>(
+        _ ids: [String], pieces: [String] = [], _ body: () async throws -> T
+    ) async rethrows -> T {
+        var all: [String] = pieces
         for id in ids {
             all.append(id)
             if let item = findResearchItem(id: id, in: manifest.research) {
@@ -793,7 +837,7 @@ extension ProjectStore {
                 let left = (researchItemsInFlightCounts[id] ?? 1) - 1
                 researchItemsInFlightCounts[id] = left > 0 ? left : nil
             }
-            for id in Set(all) where researchItemsInFlightCounts[id] == nil {
+            for id in Set(all).subtracting(pieces) where researchItemsInFlightCounts[id] == nil {
                 documentStore?.researchNoteSpanEnded(itemId: id)
             }
         }
@@ -1216,7 +1260,6 @@ extension ProjectStore {
 
         // Attempt to rename file/folder on disk when title changes.
         var newPathForRenamed: String?
-        var childPathRewrites: [(String, String)] = []
         var assetRefs: (oldStem: String, newStem: String)?
         func applyFields() {
             mutateResearchItem(id: id) { item in
@@ -1224,11 +1267,16 @@ extension ProjectStore {
                 if let caption { item.caption = caption }
                 if let tags { item.tags = tags }
                 if let linkURL { item.url = linkURL }
-                if let newPath = newPathForRenamed { item.path = newPath }
-            }
-            // Apply child path rewrites when a group folder was renamed.
-            for (oldPath, newPath) in childPathRewrites {
-                rewriteResearchItemPath(from: oldPath, to: newPath, in: &manifest.research)
+                if let newPath = newPathForRenamed {
+                    // A renamed group's folder took everything in it, so the
+                    // rows it holds NOW are rebased, one added while the
+                    // rename waited included (#150).
+                    if let oldPath = oldItem.path, let children = item.children {
+                        item.children = Self.researchRewriteChildPaths(
+                            children, oldPrefix: oldPath, newPrefix: newPath)
+                    }
+                    item.path = newPath
+                }
             }
         }
         if let newTitle = title, newTitle != oldItem.title {
@@ -1274,7 +1322,6 @@ extension ProjectStore {
                     item: oldItem, oldTitle: oldItem.title, newTitle: newTitle,
                     via: documentStore) {
                     newPathForRenamed = result.newPath
-                    childPathRewrites = result.childPathRewrites
                     assetRefs = result.assetRefs
                 }
             }
@@ -1324,7 +1371,7 @@ extension ProjectStore {
     }
 
     /// Rename the backing file or folder when a research item's title changes.
-    /// Returns (newRelativePath, childPathRewrites, assetRefs) or nil if no
+    /// Returns (newRelativePath, assetRefs) or nil if no
     /// rename is needed; `assetRefs` is the stem pair a note that travelled
     /// with its `<slug>_assets/` folder has its refs rewritten by, before the
     /// manifest is saved (`rewriteMovedNoteAssetRefs`). Runs its moves through `ds.coordinatedMove` / `coordinatedWrite`
@@ -1337,8 +1384,7 @@ extension ProjectStore {
         oldTitle: String,
         newTitle: String,
         via ds: DocumentStore?
-    ) async throws -> (newPath: String, childPathRewrites: [(String, String)],
-                       assetRefs: (oldStem: String, newStem: String)?)? {
+    ) async throws -> (newPath: String, assetRefs: (oldStem: String, newStem: String)?)? {
         guard let oldRelPath = item.path else { return nil }
         // A path that leaves the project is refused as that (tripwire 58)
         // first; then a row naming a file outside every research root
@@ -1363,28 +1409,14 @@ extension ProjectStore {
         }
 
         if item.type == .group {
-            // Rename folder; collect child path rewrites.
+            // Rename folder; the caller rebases the rows under it.
             let dedupedSlug = Self.dedupedName(newSlug) {
                 FileManager.default.fileExists(
                     atPath: parentDir.appendingPathComponent($0).path)
             }
             let newURL = parentDir.appendingPathComponent(dedupedSlug)
             try await move(oldURL, newURL)
-            let newRelative = relativeResearchPath(newURL)
-            // Compute child rewrites.
-            let oldPrefix = oldRelPath + "/"
-            let newPrefix = newRelative + "/"
-            var rewrites: [(String, String)] = []
-            func walk(_ items: [ResearchItem]) {
-                for child in items {
-                    if let p = child.path, p.hasPrefix(oldPrefix) {
-                        rewrites.append((p, newPrefix + String(p.dropFirst(oldPrefix.count))))
-                    }
-                    if let cc = child.children { walk(cc) }
-                }
-            }
-            walk(item.children ?? [])
-            return (newRelative, rewrites, nil)
+            return (relativeResearchPath(newURL), nil)
         } else {
             // Asset: rename file, preserve extension.
             let ext = oldURL.pathExtension
@@ -1425,7 +1457,7 @@ extension ProjectStore {
                 assetRefs = (oldSlug, dedupedSlug)
             }
 
-            return (relativeResearchPath(newURL), [], assetRefs)
+            return (relativeResearchPath(newURL), assetRefs)
         }
     }
 
@@ -1436,23 +1468,6 @@ extension ProjectStore {
         guard fullPath.hasPrefix(prefix) else { return fullPath }
         let relative = String(fullPath.dropFirst(prefix.count))
         return relative.hasPrefix("/") ? String(relative.dropFirst()) : relative
-    }
-
-    /// Walk `items` recursively and update the first matching `path` in-place.
-    func rewriteResearchItemPath(
-        from oldPath: String,
-        to newPath: String,
-        in items: inout [ResearchItem]
-    ) {
-        for i in 0..<items.count {
-            if items[i].path == oldPath {
-                items[i].path = newPath
-                return
-            }
-            if items[i].children != nil {
-                rewriteResearchItemPath(from: oldPath, to: newPath, in: &items[i].children!)
-            }
-        }
     }
 }
 

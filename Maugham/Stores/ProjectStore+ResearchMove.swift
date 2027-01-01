@@ -189,6 +189,7 @@ extension ProjectStore {
     ) async throws -> RenameOutcome {
         beginStructuralVerb(); defer { endStructuralVerb() }
         let dest = try resolveResearchMoveTarget(target)
+        try refuseAddingToAHeldFolder(parentId: dest.parentId, folder: dest.folder)
         // A destination folder outside every research root (a synced
         // manifest's group pointing at the manuscript) takes nothing.
         guard ResearchTextRole.isInsideAResearchRoot(dest.folder + "/item", structure: manifest.structure) else {
@@ -363,7 +364,9 @@ extension ProjectStore {
             // ---- Phase 4: rewrite the manifest, one save ----
             var updatedItems: [ResearchItem] = []
             for (item, pending) in zip(items, pendings) {
-                var copy = item
+                // The row as it is NOW, not the copy from before the wait: what
+                // was added under it, or changed on it, meanwhile goes too (#150).
+                var copy = findResearchItem(id: item.id, in: manifest.research) ?? item
                 if let newPath = pending.newPath, newPath != pending.oldPath {
                     copy.path = newPath
                     // A group's descendant paths rebase under the new prefix (only

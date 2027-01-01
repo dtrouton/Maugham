@@ -1104,6 +1104,17 @@ struct ProjectWindow: View {
         }
     }
 
+    /// File ▸ Tidy All Filenames, done: why it stopped, or nil (#150 — the
+    /// failure used to be swallowed).
+    static func tidyAllFilenames(in store: ProjectStore?) async -> String? {
+        do {
+            try await store?.tidyAllFilenames()
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
     private struct SessionAndNavigationModifier: ViewModifier {
         let documentStore: DocumentStore?
         let store: ProjectStore?
@@ -1116,6 +1127,8 @@ struct ProjectWindow: View {
         @Binding var treeFindActive: Bool
         @Binding var pendingPieceRenameId: String?
         @Binding var showingTidyAllConfirmation: Bool
+        /// Why Tidy All Filenames stopped, in the error's own words.
+        @State private var tidyOutcome: String?
         @Binding var showingSyntaxHelp: Bool
         @Binding var researchPreviewVisible: Bool
         @Binding var showInspector: Bool
@@ -1363,19 +1376,13 @@ struct ProjectWindow: View {
                        isPresented: $showingTidyAllConfirmation
                 ) {
                     Button("Renumber", role: .destructive) {
-                        Task {
-                            do {
-                                try await store?.tidyAllFilenames()
-                            } catch {
-                                // Best-effort; surfacing project-wide tidy errors
-                                // is a future enhancement.
-                            }
-                        }
+                        Task { tidyOutcome = await ProjectWindow.tidyAllFilenames(in: store) }
                     }
                     Button("Cancel", role: .cancel) { }
                 } message: {
                     Text("Filenames in every group will be renumbered to fix gaps. This change is visible to other apps that read this folder.")
                 }
+                .modifier(TidyOutcomeAlert(outcome: $tidyOutcome))
                 .alert("Restore",
                        isPresented: Binding(get: { restoreOutcome != nil },
                                             set: { if !$0 { restoreOutcome = nil } })) {

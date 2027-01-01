@@ -1257,11 +1257,19 @@ extension ProjectStore {
     }
 
     /// Compact NN sequence gaps within a parent's children (or root if nil).
-    /// Idempotent: running on an already-contiguous group is a no-op.
+    /// Idempotent: running on an already-contiguous group is a no-op. A
+    /// Collection's pieces are numbered by their folders, so there it is their
+    /// folders that are renumbered, as a reorder does (#150: their files were
+    /// planned into `manuscript/`).
     public func tidyFilenames(parentId: String?) async throws {
         beginStructuralVerb(); defer { endStructuralVerb() }
         guard let documentStore else {
             throw ProjectStoreError.fileSystemError("DocumentStore not available")
+        }
+
+        if parentId == nil, manifest.type.holdsPieces {
+            try await renumberPieceFolders(inOrder: manifest.structure)
+            return
         }
 
         let siblings = childrenOf(parentId: parentId)
@@ -1274,42 +1282,30 @@ extension ProjectStore {
         }
 
         var renameSteps: [RenamePlan.Step] = []
-        var newSiblings: [StructureItem] = []
+        var newPaths: [String: String] = [:]
         for (i, sibling) in siblings.enumerated() {
-            let newNN = String(format: "%02d", i + 1)
-            guard let oldP = sibling.path else {
-                newSiblings.append(sibling)
-                continue
-            }
-            let oldFilename = (oldP as NSString).lastPathComponent
-            let stem = FileNaming.withoutNumber(oldFilename)
-            let newFilename: String
-            switch sibling.type {
-            case .document:
-                newFilename = "\(newNN)-\(stem)"
-            case .group:
-                newFilename = "\(newNN)-\(stem)"
-            }
-            let newPath = "\(parentPath)/\(newFilename)"
-            if oldP != newPath {
-                renameSteps.append(.init(
-                    oldRelativePath: oldP, newRelativePath: newPath))
-            }
-            var updated = sibling
-            updated.path = newPath
-            if updated.type == .group, var children = updated.children {
-                Self.rewriteChildPaths(
-                    in: &children,
-                    oldPrefix: oldP,
-                    newPrefix: newPath)
-                updated.children = children
-            }
-            newSiblings.append(updated)
+            guard let oldP = sibling.path else { continue }
+            let stem = FileNaming.withoutNumber((oldP as NSString).lastPathComponent)
+            let newPath = "\(parentPath)/\(String(format: "%02d", i + 1))-\(stem)"
+            guard oldP != newPath else { continue }
+            renameSteps.append(.init(oldRelativePath: oldP, newRelativePath: newPath))
+            newPaths[sibling.id] = newPath
         }
 
         let plan = try RenamePlan(steps: renameSteps)
         try await documentStore.relocate(plan: plan)
-        replaceChildren(parentId: parentId, with: newSiblings)
+        // The live rows, never the copy from before the wait: a chapter added
+        // meanwhile (an import's) stays.
+        replaceChildren(parentId: parentId, with: childrenOf(parentId: parentId).map { live in
+            guard let newPath = newPaths[live.id], let oldPath = live.path else { return live }
+            var row = live
+            row.path = newPath
+            if var children = row.children {
+                Self.rewriteChildPaths(in: &children, oldPrefix: oldPath, newPrefix: newPath)
+                row.children = children
+            }
+            return row
+        })
         manifest.modified = Date()
         try await saveManifest()
     }

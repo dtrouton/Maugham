@@ -810,12 +810,17 @@
   "reason": "Whether a delete waits for, refuses or races a move already under way is not a product decision any ruling states; RULING-63 reaches only the batch route the refusal then takes (M3-TR-069). The refusal keeps the writer's note whole, in one place; the coordinator's call, hardening 2026-11-29 (#154 R3), not Denver's."
  },
  {
+  "claim_id": "M3-TR-073",
+  "outcome": "NO_RULING_REACHES",
+  "reason": "Whether something is added to a folder a move holds, or waits, is not a product decision any ruling states; the restore is not lost (the entry stays whole), so RULING-40 and RULING-43 are not reached. The 2027-01-01 hardening plan's decision (#150)."
+ },
+ {
   "_summary": {
    "reached": 45,
    "complies": 45,
    "violates": 0,
-   "no_ruling": 27,
-   "total": 72,
+   "no_ruling": 28,
+   "total": 73,
    "coverage": "62%",
    "by_ruling": {
     "RULING-15": [
