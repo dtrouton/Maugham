@@ -27,6 +27,13 @@ import MaughamCore
 ///   before each page's turn): the notebook gone, the note door's refusal, an
 ///   unreadable note end the run, told once, with no page marked.
 ///
+/// - **A page is its id, and the notebook is asked for it afresh** (#176 S1):
+///   a run takes minutes and the writer goes on renaming, moving and deleting
+///   pages. Its title, its place and the page before it are read from
+///   `Environment.notebook` before its session, and again by `land` with
+///   nothing suspending before the write. A page that has gone is passed
+///   over: nothing is written for it and the summary does not name it.
+///
 /// **Cancel kills the turn in flight**, as the translator's does: the page in
 /// flight is left as it was (not marked failed: the writer stopped it), every
 /// page that landed stays, and the run ends `.finished` with `stopped`. A
@@ -166,17 +173,31 @@ final class ScribeOrchestrator {
             let id: String
             let title: String
         }
+
+        /// Where a page stands in the notebook now.
+        struct Place: Equatable {
+            let page: Page
+            /// 1-based.
+            let number: Int
+            let previous: Page?
+        }
+
+        /// Page `id`'s place, or nil when the notebook does not hold it.
+        func place(of id: String) -> Place? {
+            guard let index = pages.firstIndex(where: { $0.id == id }) else { return nil }
+            return Place(page: pages[index], number: index + 1, previous: index > 0 ? pages[index - 1] : nil)
+        }
     }
 
-    /// One parsed read, handed to `land`.
+    /// One parsed read, handed to `land`, which asks the notebook for the
+    /// page's title and place itself: neither is carried here.
     struct Landing {
         let notebookId: String
-        let page: Notebook.Page
-        /// Every page's title in order: where an inserted section goes.
-        let pageOrder: [String]
+        let pageId: String
         let read: ScribeReport.Read
-        /// The first page's `continues_from_previous` is ignored.
-        let isFirstPage: Bool
+        /// The page before this one when it was read, nil for the first: its
+        /// `continues_from_previous` is kept only while that page still is.
+        let previousPageId: String?
         /// The hash of the text the writer agreed to replace (D7); nil
         /// without consent.
         let consentedHash: String?
@@ -201,6 +222,8 @@ final class ScribeOrchestrator {
         case keptUnrecordedText
         /// Plan 3, D4: the section is checked. Nothing written.
         case keptCheckedText
+        /// The notebook no longer holds the page. Nothing written.
+        case pageGone
         /// The run was abandoned before the first write.
         case abandoned
     }
@@ -332,14 +355,17 @@ final class ScribeOrchestrator {
     /// Returns when the run ends.
     func transcribe(notebookId: String) async -> Outcome {
         let environment: Environment
-        let notebook: Notebook
         switch admit(notebookId) {
         case .failure(let refusal): return .refused(refusal)
-        case .success(let admitted): (environment, notebook) = admitted
+        case .success(let admitted): environment = admitted
         }
         let generation = claim(notebookId)
         let body = await environment.transcription(notebookId)
         guard runGeneration == generation else { return .abandoned }
+        guard let notebook = environment.notebook(notebookId) else {
+            release()
+            return .refused(.notANotebook)
+        }
         let sections = TranscriptionSections(parsing: body ?? "")
         let record = environment.record(notebookId)
         let pages = notebook.pages.filter {
@@ -353,7 +379,7 @@ final class ScribeOrchestrator {
             release()
             return .refused(.nothingToRead)
         }
-        return await run(notebook, pages: pages, consentedHash: nil, generation: generation)
+        return await run(notebookId, pages: pages, consentedHash: nil, generation: generation)
     }
 
     /// **Read Again** on one page, whatever its state. Refused with
@@ -362,17 +388,20 @@ final class ScribeOrchestrator {
     /// spent. `consentedHash` is the `sectionHash` that refusal named.
     func readAgain(notebookId: String, pageId: String, consentedHash: String?) async -> Outcome {
         let environment: Environment
-        let notebook: Notebook
         switch admit(notebookId) {
         case .failure(let refusal): return .refused(refusal)
-        case .success(let admitted): (environment, notebook) = admitted
+        case .success(let admitted): environment = admitted
         }
-        guard let page = notebook.pages.first(where: { $0.id == pageId }) else {
+        guard environment.notebook(notebookId)?.place(of: pageId) != nil else {
             return .refused(.noSuchPage)
         }
         let generation = claim(notebookId)
         let body = await environment.transcription(notebookId)
         guard runGeneration == generation else { return .abandoned }
+        guard let page = environment.notebook(notebookId)?.place(of: pageId)?.page else {
+            release()
+            return .refused(.noSuchPage)
+        }
         if let section = TranscriptionSections(parsing: body ?? "").section(forPage: page.title) {
             let standing = Self.standing(section: section, page: environment.record(notebookId).page(pageId),
                                          consentedHash: consentedHash)
@@ -382,7 +411,7 @@ final class ScribeOrchestrator {
                                                      standing: standing))
             }
         }
-        return await run(notebook, pages: [page], consentedHash: consentedHash, generation: generation)
+        return await run(notebookId, pages: [page], consentedHash: consentedHash, generation: generation)
     }
 
     /// **Stop Reading.** Kills the turn in flight (the translator's
@@ -415,7 +444,7 @@ final class ScribeOrchestrator {
 
     // MARK: - The run
 
-    private func admit(_ notebookId: String) -> Result<(Environment, Notebook), Refusal> {
+    private func admit(_ notebookId: String) -> Result<Environment, Refusal> {
         guard let environment else { return .failure(.notWired) }
         if let active { return .failure(.busy(notebookId: active.notebookId)) }
         guard environment.isEnabled() else { return .failure(.claudeIsOff) }
@@ -428,7 +457,7 @@ final class ScribeOrchestrator {
         if let title = Self.unmarkableTitle(in: notebook.pages.map(\.title)) {
             return .failure(.unmarkablePageTitle(title))
         }
-        return .success((environment, notebook))
+        return .success(environment)
     }
 
     /// A claimed run that ends before its first page.
@@ -446,36 +475,46 @@ final class ScribeOrchestrator {
         return runGeneration
     }
 
-    private func run(_ notebook: Notebook, pages: [Notebook.Page], consentedHash: String?,
+    /// `pages` as they stood when the run began: their ids are the run, their
+    /// titles only the last ones known for a page that goes meanwhile.
+    private func run(_ notebookId: String, pages: [Notebook.Page], consentedHash: String?,
                      generation: Int) async -> Outcome {
-        var results: [PageResult] = []
-        let order = notebook.pages.map(\.title)
+        var results: [(pageId: String, outcome: PageOutcome)] = []
+        var titles = Dictionary(pages.map { ($0.id, $0.title) }, uniquingKeysWith: { first, _ in first })
+        func learnTitles() {
+            for page in environment?.notebook(notebookId)?.pages ?? [] { titles[page.id] = page.title }
+        }
         for (index, page) in pages.enumerated() {
             guard runGeneration == generation, let environment else { return .abandoned }
             if stopRequested == generation { break }
             let step = index + 1
-            runState = .reading(notebookId: notebook.id, page: step, of: pages.count, pageId: page.id)
-            let outcome = await readPage(page, in: notebook, order: order, step: step, of: pages.count,
+            runState = .reading(notebookId: notebookId, page: step, of: pages.count, pageId: page.id)
+            let outcome = await readPage(page.id, in: notebookId, step: step, of: pages.count,
                                          consentedHash: consentedHash, environment: environment,
                                          generation: generation)
+            learnTitles()
             switch outcome {
             case .abandoned: return .abandoned
             case .stopped: stopRequested = generation
+            case .gone: continue
             case .runFailed(let failure):
-                return end(.failed(notebookId: notebook.id, failure: .run(failure)))
+                return end(.failed(notebookId: notebookId, failure: .run(failure)))
             case .refused(let sentence):
-                return end(.failed(notebookId: notebook.id, failure: .refused(sentence)))
+                return end(.failed(notebookId: notebookId, failure: .refused(sentence)))
             case .page(let result):
-                results.append(PageResult(pageId: page.id, pageTitle: page.title, outcome: result))
+                results.append((page.id, result))
             }
         }
         guard runGeneration == generation else { return .abandoned }
-        let summary = Summary(notebookId: notebook.id, pages: results,
-                              stopped: stopRequested == generation, at: Date())
+        let summary = Summary(
+            notebookId: notebookId,
+            // Each page by the title it has now.
+            pages: results.map { PageResult(pageId: $0.pageId, pageTitle: titles[$0.pageId] ?? "", outcome: $0.outcome) },
+            stopped: stopRequested == generation, at: Date())
         if !summary.stopped, !results.isEmpty, results.allSatisfy({
             if case .failed = $0.outcome { return true }; return false
         }) {
-            return end(.failed(notebookId: notebook.id, failure: .everyPageFailed(summary)))
+            return end(.failed(notebookId: notebookId, failure: .everyPageFailed(summary)))
         }
         return end(.finished(summary))
     }
@@ -495,38 +534,69 @@ final class ScribeOrchestrator {
         case runFailed(CompilerRunFailure)
         /// Nothing can be written to the notebook: the run cannot go on.
         case refused(String)
+        /// The notebook no longer holds the page: nothing written for it.
+        case gone
         case abandoned
+    }
+
+    /// Where page `pageId` is now, or how its turn ends because it is
+    /// nowhere. Nothing suspends before a `.here`.
+    private enum Whereabouts {
+        case here(Notebook.Place, of: Int)
+        case nowhere(PageRun)
+    }
+
+    private func whereabouts(of pageId: String, in notebookId: String, environment: Environment,
+                             generation: Int) async -> Whereabouts {
+        if let notebook = environment.notebook(notebookId) {
+            return notebook.place(of: pageId).map { .here($0, of: notebook.pages.count) } ?? .nowhere(.gone)
+        }
+        let refusal = await environment.refusal(notebookId)
+        guard runGeneration == generation else { return .nowhere(.abandoned) }
+        return .nowhere(refusal.map { .refused($0) } ?? .gone)
     }
 
     /// One page: the refusal and D7 asked first, the read, the landing, the
     /// check. A page read as blank is checked BEFORE it lands, so a check
     /// that finds writing leaves it failed with nothing written.
-    private func readPage(_ page: Notebook.Page, in notebook: Notebook, order: [String],
+    private func readPage(_ pageId: String, in notebookId: String,
                           step: Int, of count: Int, consentedHash: String?,
                           environment: Environment, generation: Int) async -> PageRun {
-        let pageNumber = (notebook.pages.firstIndex(of: page) ?? 0) + 1
-        let refusal = await environment.refusal(notebook.id)
+        let refusal = await environment.refusal(notebookId)
         guard runGeneration == generation else { return .abandoned }
         if let refusal { return .refused(refusal) }
-        let body = await environment.transcription(notebook.id)
+        let body = await environment.transcription(notebookId)
         guard runGeneration == generation else { return .abandoned }
         if stopRequested == generation { return .stopped }
+        let page: Notebook.Page, pageNumber: Int, previous: Notebook.Page?, pageCount: Int
+        switch await whereabouts(of: pageId, in: notebookId, environment: environment, generation: generation) {
+        case .nowhere(let ended): return ended
+        case .here(let place, let of):
+            (page, pageNumber, previous, pageCount) = (place.page, place.number, place.previous, of)
+        }
+        func failPage(_ reason: String) async -> PageRun {
+            switch await whereabouts(of: pageId, in: notebookId, environment: environment, generation: generation) {
+            case .nowhere(let ended): return ended
+            case .here:
+                environment.recordFailure(notebookId, pageId, reason)
+                return .page(.failed(reason))
+            }
+        }
         let sections = TranscriptionSections(parsing: body ?? "")
         switch Self.standing(section: sections.section(forPage: page.title),
-                             page: environment.record(notebook.id).page(page.id), consentedHash: consentedHash) {
+                             page: environment.record(notebookId).page(pageId), consentedHash: consentedHash) {
         case .mayReplace: break
         case .writersEdit: return .page(.keptWritersText)
         case .notRecorded: return .page(.keptUnrecordedText)
         case .checked: return .page(.keptCheckedText)
         }
         // The previous page's ending, from the note (never a model's memory).
-        let previous = pageNumber > 1 ? notebook.pages[pageNumber - 2].title : nil
-        let ending = previous.flatMap { sections.section(forPage: $0) }
+        let ending = previous.flatMap { sections.section(forPage: $0.title) }
             .map { ScribeBriefing.ending(of: $0.text) }
         let crossedOut = environment.crossedOut()
         let message = ScribeBriefing.read(inputs: .init(
             projectId: environment.projectId, documentId: page.id, pageTitle: page.title,
-            pageNumber: pageNumber, pageCount: notebook.pages.count,
+            pageNumber: pageNumber, pageCount: pageCount,
             previousPageEnding: ending, crossedOut: crossedOut))
 
         guard let event = await turn(message, environment: environment) else {
@@ -538,21 +608,16 @@ final class ScribeOrchestrator {
         switch event {
         case .failed(let failure):
             if let ended = Self.endsTheRun(failure) { return ended }
-            return failPage(page, notebook, RoundNarrative.failureCopy(failure, session: .transcription),
-                            environment: environment)
+            return await failPage(RoundNarrative.failureCopy(failure, session: .transcription))
         case .started:
-            return failPage(page, notebook,
-                            RoundNarrative.failureCopy(.unusableOutput, session: .transcription),
-                            environment: environment)
+            return await failPage(RoundNarrative.failureCopy(.unusableOutput, session: .transcription))
         case .resultText(let text):
             guard let parsed = ScribeReport.parseRead(text) else {
-                return failPage(page, notebook,
-                                RoundNarrative.failureCopy(.unusableOutput, session: .transcription),
-                                environment: environment)
+                return await failPage(RoundNarrative.failureCopy(.unusableOutput, session: .transcription))
             }
             read = parsed
         }
-        if read.unseen { return failPage(page, notebook, Self.pageUnseen, environment: environment) }
+        if read.unseen { return await failPage(Self.pageUnseen) }
 
         // A blank page: is there really no writing on it? Asked before it
         // lands, so a "yes" writes nothing.
@@ -561,15 +626,21 @@ final class ScribeOrchestrator {
             if stopRequested == generation {
                 blankCheck = .failure(CheckFailure(reason: Self.checkStopped))
             } else {
-                runState = .checking(notebookId: notebook.id, page: step, of: count, pageId: page.id)
+                let now: Notebook.Page
+                switch await whereabouts(of: pageId, in: notebookId, environment: environment,
+                                         generation: generation) {
+                case .nowhere(let ended): return ended
+                case .here(let place, _): now = place.page
+                }
+                runState = .checking(notebookId: notebookId, page: step, of: count, pageId: pageId)
                 let answer = await checkTurn(
                     ScribeBriefing.blankCheck(inputs: .init(
-                        projectId: environment.projectId, documentId: page.id, pageTitle: page.title)),
+                        projectId: environment.projectId, documentId: pageId, pageTitle: now.title)),
                     parse: ScribeReport.parseBlankCheck, environment: environment)
                 guard runGeneration == generation else { return .abandoned }
                 switch answer {
                 case .success(true):
-                    return failPage(page, notebook, Self.blankDisputed, environment: environment)
+                    return await failPage(Self.blankDisputed)
                 case .success(false): blankCheck = .success([])
                 case .failure(let failure): blankCheck = .failure(failure)
                 }
@@ -578,39 +649,42 @@ final class ScribeOrchestrator {
 
         // The one arm that lands words.
         let landed = await environment.land(Landing(
-            notebookId: notebook.id, page: page, pageOrder: order, read: read,
-            isFirstPage: pageNumber == 1, consentedHash: consentedHash,
+            notebookId: notebookId, pageId: pageId, read: read,
+            previousPageId: previous?.id, consentedHash: consentedHash,
             stillWanted: { [weak self] in self?.runGeneration == generation }))
         guard runGeneration == generation else { return .abandoned }
         switch landed {
         case .abandoned: return .abandoned
+        case .pageGone: return .gone
         case .refused(let sentence): return .refused(sentence)
         case .keptWritersText: return .page(.keptWritersText)
         case .keptUnrecordedText: return .page(.keptUnrecordedText)
         case .keptCheckedText: return .page(.keptCheckedText)
-        case .failed(let reason): return failPage(page, notebook, reason, environment: environment)
+        case .failed(let reason): return await failPage(reason)
         // No record to hold a check's doubts: not checked.
         case .landedNotRecorded: return .page(.writtenNotRecorded)
         case .landed: break
         }
         if let blankCheck {
-            environment.recordCheck(notebook.id, page.id, blankCheck)
+            environment.recordCheck(notebookId, pageId, blankCheck)
             if case .failure(let failure) = blankCheck { return .page(.blank(checkFailure: failure.reason)) }
             return .page(.blank(checkFailure: nil))
         }
-        if stopRequested == generation {
-            environment.recordCheck(notebook.id, page.id, .failure(CheckFailure(reason: Self.checkStopped)))
+        // Stopped, or the page went once it had landed: nothing to check.
+        let landedPage = environment.notebook(notebookId)?.place(of: pageId)?.page
+        guard stopRequested != generation, let landedPage else {
+            environment.recordCheck(notebookId, pageId, .failure(CheckFailure(reason: Self.checkStopped)))
             return .page(.read(checkFailure: Self.checkStopped))
         }
 
-        runState = .checking(notebookId: notebook.id, page: step, of: count, pageId: page.id)
+        runState = .checking(notebookId: notebookId, page: step, of: count, pageId: pageId)
         let result = await checkTurn(
             ScribeBriefing.check(inputs: .init(
-                projectId: environment.projectId, documentId: page.id, pageTitle: page.title,
+                projectId: environment.projectId, documentId: pageId, pageTitle: landedPage.title,
                 text: read.text, crossedOut: crossedOut)),
             parse: ScribeReport.parseCheck, environment: environment)
         guard runGeneration == generation else { return .abandoned }
-        environment.recordCheck(notebook.id, page.id, result)
+        environment.recordCheck(notebookId, pageId, result)
         if case .failure(let failure) = result { return .page(.read(checkFailure: failure.reason)) }
         return .page(.read(checkFailure: nil))
     }
@@ -657,12 +731,6 @@ final class ScribeOrchestrator {
         case .disabledByToggle, .cliNotFound: return .runFailed(failure)
         default: return nil
         }
-    }
-
-    private func failPage(_ page: Notebook.Page, _ notebook: Notebook, _ reason: String,
-                          environment: Environment) -> PageRun {
-        environment.recordFailure(notebook.id, page.id, reason)
-        return .page(.failed(reason))
     }
 
     // MARK: - The session

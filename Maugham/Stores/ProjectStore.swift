@@ -388,6 +388,9 @@ public final class ProjectStore {
     /// renamed piece's own id too, for its research folder, which nothing may
     /// be added to meanwhile (`refuseAddingToAHeldFolder`).
     @ObservationIgnored internal var researchItemsInFlightCounts: [String: Int] = [:]
+    /// Renamed notebook pages whose marker line the `Transcription` note does
+    /// not name yet, oldest first (`markerCarryBegins`, `carryingMarkers`).
+    @ObservationIgnored internal var markerCarries: [MarkerCarry] = []
     /// The piece a promotion is moving now, if any (`promotePieceToProject`):
     /// one promotion at a time per Collection (shell p4 Task 11 fix round 1,
     /// M1).

@@ -262,7 +262,12 @@ extension ProjectStore {
     /// stands whatever happens here, and nothing is said. A note this Mac may
     /// not change, or one that will not read, is left; Scribe then finds the
     /// page's text unrecorded and Read Again asks before replacing it.
-    func carryTranscriptionMarker(ofPage pageId: String, from oldTitle: String, to newTitle: String) async {
+    ///
+    /// To the title the page has when the note is written, so two renames of
+    /// one page close together both end at the last. Until it is carried the
+    /// rename waits in `markerCarries`, where a landing reads it.
+    func carryTranscriptionMarker(ofPage pageId: String, from oldTitle: String) async {
+        await Self.beforeMarkerCarryForTesting?()
         guard let ds = documentStore,
               let notebook = TreeWalk.first(in: manifest.research, where: { group in
                   group.isNotebook && (group.children ?? []).contains { $0.id == pageId }
@@ -271,6 +276,7 @@ extension ProjectStore {
         if await ds.settledResearchTextRefusal(itemId: note.id, in: self) != nil { return }
         await ds.settleResearchNoteEdits(itemId: note.id)
         guard let current = ScribeIngest.body(of: note, store: self),
+              let newTitle = findResearchItem(id: pageId, in: manifest.research)?.title,
               let renamed = TranscriptionSections(parsing: current.text)
                 .renamingSection(from: oldTitle, to: newTitle) else { return }
         // Whoever's words the note was stays so: a marker line is the
@@ -281,4 +287,41 @@ extension ProjectStore {
         if case .saved = saved { return }
         notebookLog.error("A renamed page's marker was not carried into its transcription")
     }
+    /// Test-only: awaited as a renamed page's marker is about to be carried.
+    static var beforeMarkerCarryForTesting: (@MainActor () async -> Void)?
+
+    /// **`item`'s rename to `title` may move a marker line**: noted before the
+    /// manifest names the new title, and given back (`markerCarried`) once the
+    /// note names it too. Nil for anything but a photograph given another title.
+    func markerCarryBegins(_ item: ResearchItem, to title: String?) -> MarkerCarry? {
+        guard let title, title != item.title, item.type == .asset, item.kind == .image else { return nil }
+        let carry = MarkerCarry(pageId: item.id, oldTitle: item.title)
+        markerCarries.append(carry)
+        return carry
+    }
+
+    func markerCarried(_ carry: MarkerCarry) {
+        markerCarries.removeAll { $0.token == carry.token }
+    }
+
+    /// **A `Transcription` note's text as its pages are titled now** (#176 S1):
+    /// every rename in `notebookId` whose marker is not carried into the file
+    /// yet, applied. The manifest names a page's new title some awaits before
+    /// the note does; read between the two, the page seems to have no section.
+    func carryingMarkers(in text: String, ofNotebook notebookId: String) -> String {
+        guard !markerCarries.isEmpty,
+              let pages = findResearchItem(id: notebookId, in: manifest.research)?.children else { return text }
+        return markerCarries.reduce(text) { text, carry in
+            guard let page = pages.first(where: { $0.id == carry.pageId }) else { return text }
+            return TranscriptionSections(parsing: text)
+                .renamingSection(from: carry.oldTitle, to: page.title) ?? text
+        }
+    }
+}
+
+/// A page's rename on its way into its notebook's `Transcription` note.
+struct MarkerCarry {
+    let token = UUID()
+    let pageId: String
+    let oldTitle: String
 }

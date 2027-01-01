@@ -675,7 +675,7 @@ extension NotebookDeskModel.Environment {
             },
             updateRecord: { [weak store, weak reading] notebookId, pageId, change in
                 guard let store,
-                      ScribeIngest.updatePage(pageId, of: notebookId, in: store.url, change) else { return nil }
+                      ScribeIngest.updatePage(pageId, of: notebookId, in: store, change) else { return nil }
                 let record = NotebookRecord.load(forNotebook: notebookId, in: store.url)
                 reading?.recordWritten(notebookId: notebookId, record: record)
                 return record

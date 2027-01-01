@@ -35,6 +35,20 @@ enum NotebookPlacing {
     /// (`NotebookReading.titleRefusal`).
     @MainActor
     static func composition(of notebookId: String, store: ProjectStore) async -> NotebookReview.Composition? {
+        await settle(notebookId, store: store)
+        return saved(of: notebookId, store: store)
+    }
+
+    /// The note door lands what it holds for the notebook's note.
+    @MainActor
+    private static func settle(_ notebookId: String, store: ProjectStore) async {
+        guard let note = ScribeIngest.transcriptionNote(in: notebookId, store: store) else { return }
+        await store.documentStore?.settleResearchNoteEdits(itemId: note.id)
+    }
+
+    /// `composition` over the files as they are: nothing suspends.
+    @MainActor
+    private static func saved(of notebookId: String, store: ProjectStore) -> NotebookReview.Composition? {
         guard let notebook = TreeWalk.find(id: notebookId, in: store.manifest.research), notebook.isNotebook,
               NotebookReading.titleRefusal(notebook) == nil else { return nil }
         let pages = NotebookReading.pages(of: notebook).map { NotebookReview.Page(id: $0.id, title: $0.title) }
@@ -42,30 +56,32 @@ enum NotebookPlacing {
         guard let note = ScribeIngest.transcriptionNote(in: notebookId, store: store) else {
             return NotebookReview.compose(pages: pages, sections: TranscriptionSections(parsing: ""), record: record)
         }
-        await store.documentStore?.settleResearchNoteEdits(itemId: note.id)
         guard let body = ScribeIngest.body(of: note, store: store) else { return nil }
-        return NotebookReview.compose(pages: pages, sections: TranscriptionSections(parsing: body.text), record: record)
+        let text = store.carryingMarkers(in: body.text, ofNotebook: notebookId)
+        return NotebookReview.compose(pages: pages, sections: TranscriptionSections(parsing: text), record: record)
     }
 
     /// **Place… → New Chapter / New Story** (D7): the settled `.startAPiece`
     /// posture first, exactly as File ▸ New does (`StartAPieceDoor.admits`,
     /// which tells a refusal), then the checked pages as saved, then the
     /// piece by Duplicate's route (`ProjectStore.addPieceHolding`), linked
-    /// to the notebook. `admits` is the door; a test hands its own.
+    /// to the notebook. `admits` is the door; a test hands its own. It is asked
+    /// after the note has settled, and nothing suspends between its answer and
+    /// the piece (#176 S4): the posture written under is the one it gave.
     @MainActor
     static func placeAsNewPiece(notebookId: String, store: ProjectStore,
                                 admits: (ProjectStore) async -> Bool = StartAPieceDoor.admits(store:))
         async -> Outcome {
         guard newPieceTitle(store.manifest) != nil else { return .failed(oneDocument) }
+        await settle(notebookId, store: store)
         guard await admits(store) else { return .refusedAndTold }
         guard let notebook = TreeWalk.find(id: notebookId, in: store.manifest.research) else {
             return .failed(notebookGone)
         }
-        guard let composition = await composition(of: notebookId, store: store) else {
-            return .failed(NotebookReading.titleRefusal(notebook) ?? unreadable)
+        guard let composition = saved(of: notebookId, store: store) else {
+            return .failed(whyNoComposition(notebookId, store: store))
         }
-        guard !composition.placed.isEmpty else { return .failed(nothingChecked) }
-        guard !composition.text.isEmpty else { return .failed(checkedPagesAreBlank) }
+        if let nothing = nothingToPlace(composition) { return .failed(nothing) }
         let title = pieceTitle(notebookTitle: notebook.title, manifest: store.manifest)
         do {
             let piece = try await store.addPieceHolding(composition.text, title: title, linkedTo: notebookId)
@@ -81,11 +97,45 @@ enum NotebookPlacing {
         !composition.text.isEmpty
     }
 
-    /// **Place… → Copy Text**: the same text on the general pasteboard.
+    /// What a press on Copy Text came to.
+    enum Copied: Equatable {
+        /// On the pasteboard; `leftOut` names the pages the sheet named that
+        /// are no longer checked.
+        case copied(leftOut: String?)
+        /// Nothing was copied, and the pasteboard is as it was.
+        case failed(String)
+    }
+
+    /// **Place… → Copy Text**: the checked pages as they are at the press, not
+    /// as they were when the sheet opened naming `named` (#176 S5). `put`
+    /// takes the text; a test hands its own.
     @MainActor
-    static func copy(_ composition: NotebookReview.Composition) {
+    static func copy(notebookId: String, store: ProjectStore, named: [String],
+                     put: (String) -> Void = putOnThePasteboard) async -> Copied {
+        guard let composition = await composition(of: notebookId, store: store) else {
+            return .failed(whyNoComposition(notebookId, store: store))
+        }
+        if let nothing = nothingToPlace(composition) { return .failed(nothing) }
+        put(composition.text)
+        return .copied(leftOut: leftOutSincePlaceOpened(named: named, placed: composition.placed))
+    }
+
+    static func putOnThePasteboard(_ text: String) {
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(composition.text, forType: .string)
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+
+    /// Why a composition holds nothing to place or copy; nil when it does.
+    private static func nothingToPlace(_ composition: NotebookReview.Composition) -> String? {
+        if composition.placed.isEmpty { return nothingChecked }
+        return offersCopy(composition) ? nil : checkedPagesAreBlank
+    }
+
+    /// Why there is no composition.
+    @MainActor
+    private static func whyNoComposition(_ notebookId: String, store: ProjectStore) -> String {
+        guard let notebook = TreeWalk.find(id: notebookId, in: store.manifest.research) else { return notebookGone }
+        return NotebookReading.titleRefusal(notebook) ?? unreadable
     }
 
     // MARK: - The words (pure)
@@ -228,7 +278,8 @@ struct NotebookPlaceSheet: View {
     let onDone: () -> Void
 
     @State private var working = false
-    @State private var failure: String?
+    /// What a press has to say, the sheet staying to say it.
+    @State private var told: String?
     /// The piece placed with fewer pages than the sheet named, and the
     /// sentence naming those left out: the sheet stays to say it.
     @State private var placedShort: (piece: StructureItem, line: String)?
@@ -242,8 +293,8 @@ struct NotebookPlaceSheet: View {
             Text(NotebookPlacing.sheetTitle).font(.headline)
             Text(NotebookPlacing.summary(composition))
                 .fixedSize(horizontal: false, vertical: true)
-            if let failure {
-                Text(failure).font(.callout).foregroundStyle(.orange)
+            if let told {
+                Text(told).font(.callout).foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let placedShort {
@@ -282,15 +333,24 @@ struct NotebookPlaceSheet: View {
                     .help(placing?.returnPiece.map { "Back to \u{201C}\($0.title)\u{201D}, with the notebook beside it" }
                           ?? NotebookPlacing.noPieceToReturnTo)
                 }
-                Button(NotebookPlacing.copyTitle) {
-                    NotebookPlacing.copy(composition)
-                    onDone()
-                }
-                .disabled(!NotebookPlacing.offersCopy(composition))
+                Button(NotebookPlacing.copyTitle) { copy() }
+                    .disabled(working || !NotebookPlacing.offersCopy(composition))
                 Spacer()
                 Button("Cancel", role: .cancel) { onDone() }
                     .keyboardShortcut(.cancelAction)
             }
+    }
+
+    /// The sheet stays to say what was not copied.
+    private func copy() {
+        working = true
+        Task { @MainActor in
+            defer { working = false }
+            switch await NotebookPlacing.copy(notebookId: notebookId, store: store, named: composition.placed) {
+            case .copied(leftOut: nil): onDone()
+            case .copied(let line?), .failed(let line): told = line
+            }
+        }
     }
 
     private func placeAsNewPiece() {
@@ -308,7 +368,7 @@ struct NotebookPlaceSheet: View {
             case .refusedAndTold:
                 onDone()
             case .failed(let why):
-                failure = why
+                told = why
             }
         }
     }

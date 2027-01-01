@@ -525,4 +525,109 @@ final class InboxNotebookFilingTests: XCTestCase {
         XCTAssertTrue(group.children?.allSatisfy { $0.path?.hasPrefix(group.path! + "/") == true } == true)
         XCTAssertEqual(store.pieceResearchSectionRoots(forDocumentId: piece.id).map(\.id), [notebook.id])
     }
+
+    // MARK: - A page promoted on its own meanwhile (#176 S2)
+
+    /// **A page promoted while its set is filed does not fail the others**:
+    /// by `promote_inbox_entry`'s route, before the pages are copied. The rest
+    /// are filed in order, each once, and leave the inbox. Disable experiment:
+    /// drop the copy loop's `hasLeftTheInbox` and page 2's original, already
+    /// in the Trash, fails the copies.
+    func test_aPagePromotedWhileItsSetIsFiledDoesNotFailTheOthers() async throws {
+        let (url, store, inbox) = try await openProject()
+        let set = try await seedSet(url, inbox)
+        inbox.filingWillCopyForTesting = {
+            inbox.filingWillCopyForTesting = nil
+            _ = try? await inbox.promoteToResearch(set.pages[1], projectStore: store)
+        }
+
+        let notebook = try await inbox.fileAsNotebook(set, projectStore: store)
+
+        XCTAssertEqual(notebook.children?.map(\.title), ["Page 1", "Page 2"], "by place among those filed")
+        XCTAssertEqual(try notebook.children!.map { try bytes(url, $0) },
+                       ["the bytes of B1 page 1", "the bytes of B1 page 3"])
+        XCTAssertTrue(inbox.entries.isEmpty)
+        XCTAssertEqual(store.trashEntries.count, 3, "each original retired once")
+    }
+
+    /// The same once every page is copied: the flip is of those still here.
+    /// Disable experiment: flip every page filed whatever its state and the
+    /// filing throws `entryNotFound`.
+    func test_aPagePromotedAfterItsCopyIsLeftAsItWasPromoted() async throws {
+        let (url, store, inbox) = try await openProject()
+        let set = try await seedSet(url, inbox)
+        try sabotageAppends(url)
+        do { _ = try await inbox.fileAsNotebook(set, projectStore: store); XCTFail("throws") } catch {}
+        try healAppends(url)
+        XCTAssertEqual(groups(store).first?.children?.count, 3, "premise: every page is copied")
+        // Nothing is left to copy, so this is between the copies and the flip.
+        inbox.filingWillCopyForTesting = {
+            inbox.filingWillCopyForTesting = nil
+            _ = try? await inbox.promoteToResearch(set.pages[1], projectStore: store)
+        }
+
+        let notebook = try await inbox.fileAsNotebook(set, projectStore: store)
+
+        XCTAssertEqual(groups(store).map(\.id), [notebook.id])
+        XCTAssertEqual(notebook.children?.map(\.title), ["Page 1", "Page 2", "Page 3"])
+        XCTAssertTrue(inbox.entries.isEmpty)
+        XCTAssertEqual(store.trashEntries.count, 3, "each original retired once")
+    }
+
+    /// **The retry after a page has gone copies no page twice**: every page
+    /// was copied and the flip failed; page 2 is then promoted on its own; the
+    /// retry of the two left knows pages 1 and 3 by their bytes, though page
+    /// 3's place has moved. Disable experiment: match a child to the page at
+    /// its title's place only and a second notebook holds pages 1 and 3 again.
+    func test_aRetryAfterAPageLeftCopiesNoPageTwice() async throws {
+        let (url, store, inbox) = try await openProject()
+        let set = try await seedSet(url, inbox)
+        try sabotageAppends(url)
+        do { _ = try await inbox.fileAsNotebook(set, projectStore: store); XCTFail("throws") } catch {}
+        try healAppends(url)
+        let first = try XCTUnwrap(groups(store).first)
+        _ = try await inbox.promoteToResearch(set.pages[1], projectStore: store)
+
+        let notebook = try await inbox.fileAsNotebook(try XCTUnwrap(pageSet(inbox)), projectStore: store)
+
+        XCTAssertEqual(groups(store).map(\.id), [first.id], "one notebook")
+        XCTAssertEqual(notebook.children?.map(\.id), first.children?.map(\.id), "nothing copied again")
+        XCTAssertTrue(inbox.entries.isEmpty)
+    }
+
+    /// A page still to copy takes a title no page there has: page 3's copy
+    /// failed, page 2 was copied and then promoted on its own. Disable
+    /// experiment: drop the taken-number arm and it is a second `Page 2`.
+    func test_aRetrysCopyNeverTakesAnotherPagesTitle() async throws {
+        let (url, store, inbox) = try await openProject()
+        let set = try await seedSet(url, inbox)
+        let third = asset(url, set.pages[2])
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: third.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: third.path) }
+        do { _ = try await inbox.fileAsNotebook(set, projectStore: store); XCTFail("throws") } catch {}
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: third.path)
+        XCTAssertEqual(groups(store).first?.children?.map(\.title), ["Page 1", "Page 2"], "premise")
+        _ = try await inbox.promoteToResearch(set.pages[1], projectStore: store)
+
+        let notebook = try await inbox.fileAsNotebook(try XCTUnwrap(pageSet(inbox)), projectStore: store)
+
+        XCTAssertEqual(notebook.children?.map(\.title), ["Page 1", "Page 2", "Page 3"])
+        XCTAssertEqual(try bytes(url, try XCTUnwrap(notebook.children?.last)), "the bytes of B1 page 3")
+    }
+
+    /// **A whole set is never added to another day-mate's notebook** for one
+    /// photograph the two share: that notebook holds pages this set never
+    /// lost. Disable experiment: drop `others > gone` and it is adopted.
+    func test_aSetSharingOnePhotographWithAFiledNotebookIsItsOwn() async throws {
+        let (url, store, inbox) = try await openProject()
+        let first = try await inbox.fileAsNotebook(try await seedSet(url, inbox, batch: "B1"), projectStore: store)
+        let set = try await seedSet(url, inbox, pages: 2, batch: "B2")
+        try Data("the bytes of B1 page 1".utf8).write(to: asset(url, set.pages[0]))
+
+        let second = try await inbox.fileAsNotebook(set, projectStore: store)
+
+        XCTAssertNotEqual(second.id, first.id)
+        XCTAssertEqual(second.children?.map(\.title), ["Page 1", "Page 2"])
+        XCTAssertEqual(TreeWalk.find(id: first.id, in: store.manifest.research)?.children?.count, 3)
+    }
 }
